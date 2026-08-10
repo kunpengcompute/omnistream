@@ -13,6 +13,7 @@
 #include <thread>
 #include <taskmanager/OmniTask.h>
 #include "common.h"
+#include "common/JniExceptionUtils.h"
 #include <bridge/OmniTaskBridgeImpl2.h>
 #include "com_huawei_omniruntime_flink_runtime_taskmanager_OmniTask.h"
 #include "com_huawei_omniruntime_flink_runtime_io_network_partition_RemoteDataFetcher.h"
@@ -108,43 +109,19 @@ JNIEXPORT jlong JNICALL Java_com_huawei_omniruntime_flink_runtime_taskmanager_Om
 }
 
 JNIEXPORT jlong JNICALL Java_com_huawei_omniruntime_flink_runtime_taskmanager_OmniTask_doRunInvokeNativeTask(
-    JNIEnv* env, jobject, jlong nativeTask, jlong streamTaskAddress)
+    JNIEnv* jniEnv, jobject, jlong nativeTask, jlong streamTaskAddress)
 {
     auto task = reinterpret_cast<omnistream::OmniTask*>(nativeTask);
-    try {
-        if (task == nullptr) {
-            return ThrowJavaRuntimeException(
-                env, "doRunInvokeNativeTask received a null native task", SPLIT_RUN_STATUS_FAILURE);
-        }
-        task->DoRunInvoke(streamTaskAddress);
-        return SPLIT_RUN_STATUS_SUCCESS;
-    } catch (const std::exception& e) {
-        return ThrowJavaRuntimeException(
-            env, std::string("native stream task invoke failed: ") + e.what(), SPLIT_RUN_STATUS_FAILURE);
-    } catch (...) {
-        return ThrowJavaRuntimeException(
-            env, "native stream task invoke failed with unknown exception", SPLIT_RUN_STATUS_FAILURE);
-    }
+    return omnistream::JniExceptionUtils::ExecuteWithJavaExceptionMapping(
+        jniEnv, "DoRunInvoke", [task, streamTaskAddress]() { task->DoRunInvoke(streamTaskAddress); });
 }
 
 JNIEXPORT jlong JNICALL Java_com_huawei_omniruntime_flink_runtime_taskmanager_OmniTask_doRunRestoreNativeTask(
-    JNIEnv* env, jobject, jlong nativeTask, jlong streamTaskAddress)
+    JNIEnv* jniEnv, jobject, jlong nativeTask, jlong streamTaskAddress)
 {
     auto task = reinterpret_cast<omnistream::OmniTask*>(nativeTask);
-    try {
-        if (task == nullptr) {
-            return ThrowJavaRuntimeException(
-                env, "doRunRestoreNativeTask received a null native task", SPLIT_RUN_STATUS_FAILURE);
-        }
-        task->DoRunRestore(streamTaskAddress);
-        return SPLIT_RUN_STATUS_SUCCESS;
-    } catch (const std::exception& e) {
-        return ThrowJavaRuntimeException(
-            env, std::string("native stream task restore failed: ") + e.what(), SPLIT_RUN_STATUS_FAILURE);
-    } catch (...) {
-        return ThrowJavaRuntimeException(
-            env, "native stream task restore failed with unknown exception", SPLIT_RUN_STATUS_FAILURE);
-    }
+    return omnistream::JniExceptionUtils::ExecuteWithJavaExceptionMapping(
+        jniEnv, "DoRunRestore", [task, streamTaskAddress]() { task->DoRunRestore(streamTaskAddress); });
 }
 
 JNIEXPORT jlong JNICALL Java_com_huawei_omniruntime_flink_runtime_taskmanager_OmniTask_doDeleteNativeTask(

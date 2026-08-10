@@ -235,26 +235,15 @@ void OmniTask::DoRunRestore(long streamTaskAddress)
 
     setupPartitionsAndGates(consumableNotifyingPartitionWriters, inputGates);
 
-    try {
-        INFO_RELEASE(" OmniTask::DoRunRestore Invokable restore before");
-        this->invokable_->restore();
-        INFO_RELEASE(" OmniTask::DoRunRestore Invokable restore after");
-        flag.store(true);
-        INFO_RELEASE("find OmniTask initialized, task name: " << taskNameWithSubtask_);
+    INFO_RELEASE(" OmniTask::DoRunRestore Invokable restore before");
+    this->invokable_->restore();
+    INFO_RELEASE(" OmniTask::DoRunRestore Invokable restore after");
+    flag.store(true);
+    INFO_RELEASE("find OmniTask initialized, task name: " << taskNameWithSubtask_);
 
-        // init remote fetcher here because, the channels have been created and restored
-        if (remoteDataFetcherBridge_ != nullptr) {
-            remoteDataFetcherBridge_->InitCppRemoteInputChannel(this->inputGates);
-        }
-    } catch (const PartitionNotFoundException& e) {
-        ERROR_RELEASE("PartitionNotFoundException during restore: " << e.what());
-        THROW_LOGIC_EXCEPTION("PartitionNotFoundException during restore: " << e.what());
-    } catch (const std::exception& e) {
-        ERROR_RELEASE("std::exception during restore: " << e.what());
-        THROW_RUNTIME_ERROR("std::exception during restore: " << e.what());
-    } catch (...) {
-        ERROR_RELEASE("Unknown error during restore");
-        THROW_RUNTIME_ERROR("unknown error during restore");
+    // init remote fetcher here because, the channels have been created and restored
+    if (remoteDataFetcherBridge_ != nullptr) {
+        remoteDataFetcherBridge_->InitCppRemoteInputChannel(this->inputGates);
     }
 }
 
@@ -342,20 +331,9 @@ void OmniTask::DoRunInvoke(long streamTaskAddress)
         throw std::runtime_error("native stream task restore did not complete before invoke");
     }
 
-    try {
-        INFO_RELEASE("OmniTask::DoRunInvoke welcome to native");
-        LOG_INFO_IMP("Invokable Invoke");
-        this->invokable_->invoke();
-    } catch (const PartitionNotFoundException& e) {
-        ERROR_RELEASE("PartitionNotFoundException during invoke: " << e.what());
-        THROW_LOGIC_EXCEPTION("PartitionNotFoundException during invoke: " << e.what());
-    } catch (const std::exception& e) {
-        ERROR_RELEASE("std::exception during invoke: " << e.what());
-        THROW_RUNTIME_ERROR("std::exception during invoke: " << e.what());
-    } catch (...) {
-        ERROR_RELEASE("Unknown error during invoke");
-        THROW_RUNTIME_ERROR("unknown error during invoke");
-    }
+    INFO_RELEASE("OmniTask::DoRunInvoke welcome to native");
+    LOG_INFO_IMP("Invokable Invoke");
+    this->invokable_->invoke();
 
     // ----------------------------------------------------------------
     //  finalization of a successful execution
