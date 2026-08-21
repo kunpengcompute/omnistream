@@ -37,23 +37,21 @@ public:
             nativeCall();
             return 0;
         } catch (const PartitionNotFoundException& e) {
-            return HandleJavaException(jniEnv, operation, "PartitionNotFoundException", "java/lang/RuntimeException",
-                e.what());
+            return HandleJavaException(
+                jniEnv, operation, "PartitionNotFoundException", "java/lang/RuntimeException", e.what());
         } catch (const std::invalid_argument& e) {
-            return HandleJavaException(jniEnv, operation, "std::invalid_argument",
-                "java/lang/IllegalArgumentException", e.what());
+            return HandleJavaException(
+                jniEnv, operation, "std::invalid_argument", "java/lang/IllegalArgumentException", e.what());
         } catch (const std::out_of_range& e) {
-            return HandleJavaException(jniEnv, operation, "std::out_of_range",
-                "java/lang/IndexOutOfBoundsException", e.what());
+            return HandleJavaException(
+                jniEnv, operation, "std::out_of_range", "java/lang/IndexOutOfBoundsException", e.what());
         } catch (const std::logic_error& e) {
             return HandleJavaException(
                 jniEnv, operation, "std::logic_error", "java/lang/IllegalStateException", e.what());
         } catch (const std::runtime_error& e) {
-            return HandleJavaException(
-                jniEnv, operation, "std::runtime_error", "java/lang/RuntimeException", e.what());
+            return HandleJavaException(jniEnv, operation, "std::runtime_error", "java/lang/RuntimeException", e.what());
         } catch (const std::exception& e) {
-            return HandleJavaException(
-                jniEnv, operation, "std::exception", "java/lang/RuntimeException", e.what());
+            return HandleJavaException(jniEnv, operation, "std::exception", "java/lang/RuntimeException", e.what());
         } catch (...) {
             return HandleJavaException(
                 jniEnv, operation, "unknown exception", "java/lang/RuntimeException", "unknown native error");
