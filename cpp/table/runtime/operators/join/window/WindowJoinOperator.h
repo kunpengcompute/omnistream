@@ -13,9 +13,10 @@
 #include <set>
 #include <unordered_map>
 #include <vector>
+#include <cstring>
 #include <arm_sve.h>
 
-#include "table/runtime/operators/join/AbstractStreamingJoinOperator.h"
+#include "table/runtime/operators/join/stream/AbstractStreamingJoinOperator.h"
 #include "table/data/JoinedRowData.h"
 #include "table/data/GenericRowData.h"
 #include "table/data/util/RowDataUtil.h"
@@ -32,9 +33,111 @@
 #include "OmniOperatorJIT/core/src/vector/unsafe_vector.h"
 #include "OmniOperatorJIT/core/src/operator/execution_context.h"
 #include "table/runtime/keyselector/KeySelector.h"
+#include "core/utils/key_type_traits.h"
 #include "table/utils/TimeWindowUtil.h"
+#include "runtime/metrics/SimpleCounter.h"
 using namespace omnistream;
 using FilterFunc = bool (*)(int64_t*, bool*, int32_t*, bool*, int32_t*, int64_t);
+namespace {
+template <typename TYPE>
+TYPE getRowValue(RowData* row, int colIdx);
+
+template <>
+inline short getRowValue<short>(RowData* row, int colIdx)
+{
+    return static_cast<short>(*row->getInt(colIdx));
+}
+
+template <>
+inline int32_t getRowValue<int32_t>(RowData* row, int colIdx)
+{
+    return *row->getInt(colIdx);
+}
+
+template <>
+inline int64_t getRowValue<int64_t>(RowData* row, int colIdx)
+{
+    return *row->getLong(colIdx);
+}
+
+template <>
+inline double getRowValue<double>(RowData* row, int colIdx)
+{
+    int64_t longBits = *row->getLong(colIdx);
+    double result;
+    std::memcpy(&result, &longBits, sizeof(double));
+    return result;
+}
+
+template <>
+inline bool getRowValue<bool>(RowData* row, int colIdx)
+{
+    return *row->getInt(colIdx) != 0;
+}
+template <>
+inline omniruntime::type::Decimal128 getRowValue<omniruntime::type::Decimal128>(RowData* row, int colIdx)
+{
+    return *row->getDecimal128(colIdx);
+}
+
+inline void extractRowValueToFilterArray(
+    RowData* row,
+    int rowColIdx,    // Index inside RowData
+    int filterColIdx, // Target index inside the `vals`/`lengths`/`nulls` arrays
+    int64_t* vals,
+    int32_t* lengths,
+    uint8_t* nulls,
+    omniruntime::type::DataTypeId typeId)
+{
+    if (row->isNullAt(rowColIdx)) {
+        nulls[filterColIdx] = 1;
+        vals[filterColIdx] = 0;
+        lengths[filterColIdx] = 0;
+        return;
+    }
+
+    nulls[filterColIdx] = 0;
+
+    switch (typeId) {
+        case omniruntime::type::DataTypeId::OMNI_INT:
+        case omniruntime::type::DataTypeId::OMNI_DATE32:
+            vals[filterColIdx] = reinterpret_cast<int64_t>(row->getInt(rowColIdx));
+            break;
+        case omniruntime::type::DataTypeId::OMNI_LONG:
+        case omniruntime::type::DataTypeId::OMNI_TIMESTAMP:
+        case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
+        case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+            vals[filterColIdx] = reinterpret_cast<int64_t>(row->getLong(rowColIdx));
+            break;
+        case omniruntime::type::DataTypeId::OMNI_DOUBLE: {
+            vals[filterColIdx] = reinterpret_cast<int64_t>(row->getLong(rowColIdx));
+            break;
+        }
+        case omniruntime::type::DataTypeId::OMNI_BOOLEAN:
+            vals[filterColIdx] = reinterpret_cast<int64_t>(row->getInt(rowColIdx));
+            break;
+        case omniruntime::type::DataTypeId::OMNI_CHAR:
+        case omniruntime::type::DataTypeId::OMNI_VARCHAR: {
+            // The codegen reads string columns as a raw `i8*` buffer plus its length from the
+            // lengths array (SimpleFilterCodeGen::Visit), so the raw data pointer and the size
+            // must be filled here.
+            std::string_view sv = row->getStringView(rowColIdx);
+            vals[filterColIdx] = reinterpret_cast<int64_t>(sv.data());
+            lengths[filterColIdx] = static_cast<int32_t>(sv.size());
+            break;
+        }
+        case omniruntime::type::DataTypeId::OMNI_DECIMAL128:
+            // The codegen loads a 128-bit decimal from the address stored in `vals`
+            // (GetPtrTypeFromInt maps OMNI_DECIMAL128 to i128*).
+            vals[filterColIdx] = reinterpret_cast<int64_t>(row->getDecimal128(rowColIdx));
+            break;
+        default:
+            THROW_LOGIC_EXCEPTION(
+                "Unsupported type in join filter evaluation: " + std::to_string(static_cast<int>(typeId)));
+    }
+}
+
+} // end anonymous namespace
 
 template <typename KeyType>
 class WindowJoinOperator : public TableStreamOperator<KeyType>,
@@ -78,7 +181,7 @@ public:
     void onEventTime(TimerHeapInternalTimer<KeyType, int64_t>* timer) override;
     void onProcessingTime(TimerHeapInternalTimer<KeyType, int64_t>* timer) override;
     void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override;
-    virtual void join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords) = 0;
+    virtual void join(std::vector<RowData*>* leftRecords, std::vector<RowData*>* rightRecords) = 0;
     std::string getTypeName() override
     {
         return "WindowJoinOperator";
@@ -101,18 +204,39 @@ protected:
     std::vector<omniruntime::type::DataTypeId> rightTypes;
     std::vector<omniruntime::type::DataTypeId> outputTypes;
     // Uses int64_t as the template type but not omnistream::ComboId to keep compatibility with existing code.
-    WindowListState<KeyType, int64_t, int64_t>* leftWindowState;
-    WindowListState<KeyType, int64_t, int64_t>* rightWindowState;
+    WindowListState<KeyType, int64_t, RowData*>* leftWindowState;
+    WindowListState<KeyType, int64_t, RowData*>* rightWindowState;
     ::FilterFunc generatedFilter; // Use global scope resolution to avoid ambiguity
     std::vector<int32_t> leftKeyIndex;
     std::vector<int32_t> rightKeyIndex;
     void buildInner(
-        std::vector<int64_t>* leftElements, std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch);
-    void buildRightNull(std::vector<int64_t>* leftElements, omnistream::VectorBatch* outputBatch);
-    void buildLeftNull(std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch);
+        std::vector<RowData*>* leftElements,
+        std::vector<RowData*>* rightElements,
+        omnistream::VectorBatch* outputBatch,
+        bool rightMajor = false);
+    void buildRightNull(std::vector<RowData*>* leftElements, omnistream::VectorBatch* outputBatch);
+    void buildLeftNull(std::vector<RowData*>* rightElements, omnistream::VectorBatch* outputBatch);
     void buildSemiAnti(
-        std::vector<int64_t>* elements, omnistream::VectorBatch* outputBatch, bool isSemi, std::set<int>* matchedSet);
-    bool filter(ComboId leftElement, ComboId rightElement);
+        std::vector<RowData*>* elements, omnistream::VectorBatch* outputBatch, bool isSemi, std::set<int>* matchedSet);
+    bool filter(RowData* leftElement, RowData* rightElement);
+    // Aligns with Flink JoinConditionWithNullFilters: a row whose filtered join key column
+    // is null can never match any row on the other side. isLeft selects the left/right key
+    // column index list.
+    //
+    // Row keys (BinaryRowData) preserve the null flag, so NULL keys form their own key group
+    // and the planner-declared filterNullKeys is the only thing that decides whether null rows
+    // match (all-false means the null group matches, mirroring Flink exactly). Scalar keys
+    // (int32_t/int64_t) cannot carry the null flag: KeySelector reads the raw value, so a NULL
+    // key collapses into an arbitrary group and can mix with real rows. For scalar keys every
+    // actual null key is therefore treated as filtered, so the group is split instead of being
+    // fast-pathed into a false cartesian.
+    bool hasFilteredNullKey(RowData* row, bool isLeft);
+    // Scans a whole group for rows with a filtered null key. Used to decide whether the
+    // uniform-key fast paths are safe: only when no row on either side carries a filtered
+    // null key do all rows of the group share the same (non-null) join key. For scalar keys
+    // the check is data-driven (actual nulls, independent of filterNullKeys) because the null
+    // flag cannot be represented in the key and null rows may share a group with real rows.
+    bool hasAnyFilteredNull(const std::vector<RowData*>* records, bool isLeft);
     InternalTimerServiceImpl<KeyType, int64_t>* internalTimerService;
     bool isNonEquiCondition;
     std::unique_ptr<KeySelector<KeyType>> keySelectorLeft{};
@@ -126,6 +250,8 @@ private:
     nlohmann::json description;
     std::set<int> colRefsForNonEquiCondition;
     int totalNumOfCols;
+    std::shared_ptr<Counter> leftNumLateRecordsDropped;
+    std::shared_ptr<Counter> rightNumLateRecordsDropped;
     struct BatchCleanupInfo {
         int32_t keyGroup;
         uint32_t sequenceNumber;
@@ -148,41 +274,51 @@ private:
     template <typename TYPE>
     void insertLeft(
         int colIdx,
-        std::vector<int64_t>* leftElements,
-        std::vector<int64_t>* rightElements,
+        std::vector<RowData*>* leftElements,
+        std::vector<RowData*>* rightElements,
         omnistream::VectorBatch* outputBatch,
-        bool isInner);
+        bool isInner,
+        bool rightMajor = false);
     template <typename TYPE>
     void insertRight(
         int colIdx,
-        std::vector<int64_t>* leftElements,
-        std::vector<int64_t>* rightElements,
+        std::vector<RowData*>* leftElements,
+        std::vector<RowData*>* rightElements,
         omnistream::VectorBatch* outputBatch,
-        bool isInner);
+        bool isInner,
+        bool rightMajor = false);
     void insertLeftVarchar(
         int colIdx,
-        std::vector<int64_t>* leftElements,
-        std::vector<int64_t>* rightElements,
+        std::vector<RowData*>* leftElements,
+        std::vector<RowData*>* rightElements,
         omnistream::VectorBatch* outputBatch,
-        bool isInner);
+        bool isInner,
+        bool rightMajor = false);
     void insertRightVarchar(
         int colIdx,
-        std::vector<int64_t>* leftElements,
-        std::vector<int64_t>* rightElements,
+        std::vector<RowData*>* leftElements,
+        std::vector<RowData*>* rightElements,
         omnistream::VectorBatch* outputBatch,
-        bool isInner);
+        bool isInner,
+        bool rightMajor = false);
 
     void processBatch(
         omnistream::VectorBatch* batch,
         int windowEndIndex,
-        WindowListState<KeyType, int64_t, int64_t>* recordState,
+        WindowListState<KeyType, int64_t, RowData*>* recordState,
         bool isLeftSide);
     ::FilterFunc generateJoinCondition();
     void getAllColRefs(nlohmann::json& config);
     void BuildInnerLeft(
-        std::vector<int64_t>* leftElements, std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch);
+        std::vector<RowData*>* leftElements,
+        std::vector<RowData*>* rightElements,
+        omnistream::VectorBatch* outputBatch,
+        bool rightMajor = false);
     void BuildInnerRight(
-        std::vector<int64_t>* leftElements, std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch);
+        std::vector<RowData*>* leftElements,
+        std::vector<RowData*>* rightElements,
+        omnistream::VectorBatch* outputBatch,
+        bool rightMajor = false);
 };
 
 template <typename KeyType>
@@ -203,6 +339,12 @@ WindowJoinOperator<KeyType>::WindowJoinOperator(
     auto rightTypeStr = config["rightInputTypes"].get<std::vector<std::string>>();
     rightKeyIndex = description["rightJoinKey"].get<std::vector<int32_t>>();
     leftKeyIndex = description["leftJoinKey"].get<std::vector<int32_t>>();
+    if (description.contains("filterNulls")) {
+        filterNullKeys = description["filterNulls"].get<std::vector<bool>>();
+    } else {
+        // Default to filtering null keys on all join keys, matching SQL '=' semantics.
+        filterNullKeys.assign(leftKeyIndex.size(), true);
+    }
     for (const auto& i : leftTypeStr) {
         leftTypes.push_back(LogicalType::flinkTypeToOmniTypeId(i));
     }
@@ -215,12 +357,22 @@ WindowJoinOperator<KeyType>::WindowJoinOperator(
     }
     outputTypes.insert(outputTypes.end(), this->leftTypes.begin(), this->leftTypes.end());
     outputTypes.insert(outputTypes.end(), this->rightTypes.begin(), this->rightTypes.end());
+    if (leftSerializer == nullptr) {
+        INFO_RELEASE("leftSerializer is null");
+        this->leftSerializer = new RowDataSerializer(new omnistream::RowType(true, leftTypeStr));
+    }
+    if (rightSerializer == nullptr) {
+        INFO_RELEASE("rightSerializer is null");
+        this->rightSerializer = new RowDataSerializer(new omnistream::RowType(true, rightTypeStr));
+    }
 }
 
 template <typename KeyType>
 WindowJoinOperator<KeyType>::~WindowJoinOperator()
 {
     delete collector;
+    delete leftSerializer;
+    delete rightSerializer;
 }
 
 template <typename KeyType>
@@ -234,18 +386,19 @@ void WindowJoinOperator<KeyType>::open()
         AbstractStreamOperator<KeyType>::getInternalTimerService("window-timers", new LongSerializer(), this);
     std::string leftName = "left-records";
     std::string rightName = "right-records";
-    auto leftDescriptor = new ListStateDescriptor<int64_t>(leftName, new LongSerializer());
-    auto rightDescriptor = new ListStateDescriptor<int64_t>(rightName, new LongSerializer());
 
-    using S = InternalListState<KeyType, int64_t, int64_t>;
+    auto leftDescriptor = new ListStateDescriptor<RowData*>(leftName, leftSerializer);
+    auto rightDescriptor = new ListStateDescriptor<RowData*>(rightName, rightSerializer);
+
+    using S = InternalListState<KeyType, int64_t, RowData*>;
     auto keyedStateBackend = this->stateHandler->getKeyedStateBackend();
     stateType_ = keyedStateBackend->getStateType();
     omnistream::checkStateType(stateType_, "WindowJoinOperator");
-    leftWindowState = new WindowListState<KeyType, int64_t, int64_t>(
-        keyedStateBackend->template getOrCreateKeyedState<int64_t, S, std::vector<int64_t>*>(
+    leftWindowState = new WindowListState<KeyType, int64_t, RowData*>(
+        keyedStateBackend->template getOrCreateKeyedState<int64_t, S, std::vector<RowData*>*>(
             new LongSerializer(), leftDescriptor));
-    rightWindowState = new WindowListState<KeyType, int64_t, int64_t>(
-        keyedStateBackend->template getOrCreateKeyedState<int64_t, S, std::vector<int64_t>*>(
+    rightWindowState = new WindowListState<KeyType, int64_t, RowData*>(
+        keyedStateBackend->template getOrCreateKeyedState<int64_t, S, std::vector<RowData*>*>(
             new LongSerializer(), rightDescriptor));
 
     std::vector<int> leftKeyTypes;
@@ -274,7 +427,10 @@ void WindowJoinOperator<KeyType>::open()
         } else {
             bool leftSideState = static_cast<size_t>(i) < leftTypes.size();
             switch (leftSideState ? leftTypes[i] : rightTypes[i - leftTypes.size()]) {
-                case omniruntime::type::DataTypeId::OMNI_INT: filterFuncPtrs.push_back(getValueAddress<int32_t>); break;
+                case omniruntime::type::DataTypeId::OMNI_INT:
+                case omniruntime::type::DataTypeId::OMNI_DATE32:
+                    filterFuncPtrs.push_back(getValueAddress<int32_t>);
+                    break;
                 case omniruntime::type::DataTypeId::OMNI_LONG:
                     filterFuncPtrs.push_back(getValueAddress<int64_t>);
                     break;
@@ -284,9 +440,26 @@ void WindowJoinOperator<KeyType>::open()
                 case omniruntime::type::DataTypeId::OMNI_BOOLEAN:
                     filterFuncPtrs.push_back(getValueAddress<bool>);
                     break;
-                default: THROW_LOGIC_EXCEPTION("Type not recognized");
+                default:
+                    // filterFuncPtrs is currently unused by the row-based filter() path; keep
+                    // non-fatal for types not handled here (e.g. CHAR/VARCHAR/DECIMAL128).
+                    filterFuncPtrs.push_back(nullptr);
+                    break;
             }
         }
+    }
+
+    // Metrics (aligned with Flink WindowJoinOperator: late records dropped counters; the rate
+    // meters are not implemented natively yet).
+    // This base registration applies to all join types (Inner/Left/Right/Full/Semi/Anti),
+    // so LeftOuter and RightOuter expose the identical metric set.
+    if (this->metrics != nullptr) {
+        leftNumLateRecordsDropped = std::make_shared<omnistream::SimpleCounter>();
+        rightNumLateRecordsDropped = std::make_shared<omnistream::SimpleCounter>();
+        this->metrics->AddInternalOperatorIOMetric(
+            this->getTypeName(), "leftNumLateRecordsDropped", leftNumLateRecordsDropped);
+        this->metrics->AddInternalOperatorIOMetric(
+            this->getTypeName(), "rightNumLateRecordsDropped", rightNumLateRecordsDropped);
     }
 }
 
@@ -329,12 +502,12 @@ template <typename KeyType>
 void WindowJoinOperator<KeyType>::onEventTime(TimerHeapInternalTimer<KeyType, int64_t>* timer)
 {
     int64_t window = timer->getNamespace();
-
     this->setCurrentKey(timer->getKey());
 
     // 内存状态后端情况下，不需要手动做删除
-    std::vector<int64_t>* leftRecords = leftWindowState->get(window);
-    std::vector<int64_t>* rightRecords = rightWindowState->get(window);
+    std::vector<RowData*>* leftRecords = leftWindowState->get(window);
+    std::vector<RowData*>* rightRecords = rightWindowState->get(window);
+
     if (leftRecords != nullptr) {
         LOG_PRINTF("onEventTime from left %d", leftRecords->size());
     } else {
@@ -347,12 +520,18 @@ void WindowJoinOperator<KeyType>::onEventTime(TimerHeapInternalTimer<KeyType, in
     }
     join(leftRecords, rightRecords);
     if (leftRecords != nullptr) {
+        for (RowData* row : *leftRecords) {
+            delete row;
+        }
         leftWindowState->clear(window);
         if (stateType_ != omnistream::StateType::HEAP) {
             delete leftRecords;
         }
     }
     if (rightRecords != nullptr) {
+        for (RowData* row : *rightRecords) {
+            delete row;
+        }
         rightWindowState->clear(window);
         if (stateType_ != omnistream::StateType::HEAP) {
             delete rightRecords;
@@ -410,36 +589,38 @@ result:
 */
 template <typename KeyType>
 void WindowJoinOperator<KeyType>::BuildInnerLeft(
-    std::vector<int64_t>* leftElements, std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch)
+    std::vector<RowData*>* leftElements, std::vector<RowData*>* rightElements, omnistream::VectorBatch* outputBatch,
+    bool rightMajor)
 {
     int colIdx = 0;
     // Left side
     for (auto dataType : leftTypes) {
         switch (dataType) {
             case omniruntime::type::DataTypeId::OMNI_SHORT:
-                insertLeft<int16_t>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertLeft<int16_t>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_INT:
-                insertLeft<int32_t>(colIdx, leftElements, rightElements, outputBatch, true);
+            case omniruntime::type::DataTypeId::OMNI_DATE32:
+                insertLeft<int32_t>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_LONG:
             case omniruntime::type::DataTypeId::OMNI_TIMESTAMP:
             case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
             case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE:
-                insertLeft<int64_t>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertLeft<int64_t>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_DOUBLE:
-                insertLeft<double>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertLeft<double>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_BOOLEAN:
-                insertLeft<bool>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertLeft<bool>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_DECIMAL128:
-                insertLeft<omniruntime::type::Decimal128>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertLeft<omniruntime::type::Decimal128>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_CHAR:
             case omniruntime::type::DataTypeId::OMNI_VARCHAR:
-                insertLeftVarchar(colIdx, leftElements, rightElements, outputBatch, true);
+                insertLeftVarchar(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             default: THROW_LOGIC_EXCEPTION("Type not recognized"); break;
         }
@@ -449,36 +630,38 @@ void WindowJoinOperator<KeyType>::BuildInnerLeft(
 
 template <typename KeyType>
 void WindowJoinOperator<KeyType>::BuildInnerRight(
-    std::vector<int64_t>* leftElements, std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch)
+    std::vector<RowData*>* leftElements, std::vector<RowData*>* rightElements, omnistream::VectorBatch* outputBatch,
+    bool rightMajor)
 {
     // Right side
     int colIdx = leftTypes.size();
     for (auto dataType : rightTypes) {
         switch (dataType) {
             case omniruntime::type::DataTypeId::OMNI_SHORT:
-                insertRight<int16_t>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertRight<int16_t>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_INT:
-                insertRight<int32_t>(colIdx, leftElements, rightElements, outputBatch, true);
+            case omniruntime::type::DataTypeId::OMNI_DATE32:
+                insertRight<int32_t>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_LONG:
             case omniruntime::type::DataTypeId::OMNI_TIMESTAMP:
             case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
             case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE:
-                insertRight<int64_t>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertRight<int64_t>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_DOUBLE:
-                insertRight<double>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertRight<double>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_BOOLEAN:
-                insertRight<bool>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertRight<bool>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_DECIMAL128:
-                insertRight<omniruntime::type::Decimal128>(colIdx, leftElements, rightElements, outputBatch, true);
+                insertRight<omniruntime::type::Decimal128>(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             case omniruntime::type::DataTypeId::OMNI_CHAR:
             case omniruntime::type::DataTypeId::OMNI_VARCHAR:
-                insertRightVarchar(colIdx, leftElements, rightElements, outputBatch, true);
+                insertRightVarchar(colIdx, leftElements, rightElements, outputBatch, true, rightMajor);
                 break;
             default: THROW_LOGIC_EXCEPTION("Type not recognized"); break;
         }
@@ -488,15 +671,16 @@ void WindowJoinOperator<KeyType>::BuildInnerRight(
 
 template <typename KeyType>
 void WindowJoinOperator<KeyType>::buildInner(
-    std::vector<int64_t>* leftElements, std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch)
+    std::vector<RowData*>* leftElements, std::vector<RowData*>* rightElements, omnistream::VectorBatch* outputBatch,
+    bool rightMajor)
 {
-    BuildInnerLeft(leftElements, rightElements, outputBatch);
-    BuildInnerRight(leftElements, rightElements, outputBatch);
+    BuildInnerLeft(leftElements, rightElements, outputBatch, rightMajor);
+    BuildInnerRight(leftElements, rightElements, outputBatch, rightMajor);
 }
 
 template <typename KeyType>
 void WindowJoinOperator<KeyType>::buildRightNull(
-    std::vector<int64_t>* leftElements, omnistream::VectorBatch* outputBatch)
+    std::vector<RowData*>* leftElements, omnistream::VectorBatch* outputBatch)
 {
     int colIdx = 0;
     for (auto dataType : leftTypes) {
@@ -505,9 +689,13 @@ void WindowJoinOperator<KeyType>::buildRightNull(
                 insertLeft<int16_t>(colIdx, leftElements, nullptr, outputBatch, false);
                 break;
             case omniruntime::type::DataTypeId::OMNI_INT:
+            case omniruntime::type::DataTypeId::OMNI_DATE32:
                 insertLeft<int32_t>(colIdx, leftElements, nullptr, outputBatch, false);
                 break;
             case omniruntime::type::DataTypeId::OMNI_LONG:
+            case omniruntime::type::DataTypeId::OMNI_TIMESTAMP:
+            case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
+            case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE:
                 insertLeft<int64_t>(colIdx, leftElements, nullptr, outputBatch, false);
                 break;
             case omniruntime::type::DataTypeId::OMNI_DOUBLE:
@@ -537,7 +725,7 @@ void WindowJoinOperator<KeyType>::buildRightNull(
 
 template <typename KeyType>
 void WindowJoinOperator<KeyType>::buildLeftNull(
-    std::vector<int64_t>* rightElements, omnistream::VectorBatch* outputBatch)
+    std::vector<RowData*>* rightElements, omnistream::VectorBatch* outputBatch)
 {
     int colIdx = 0 + leftTypes.size();
     for (auto dataType : rightTypes) {
@@ -546,9 +734,13 @@ void WindowJoinOperator<KeyType>::buildLeftNull(
                 insertRight<int16_t>(colIdx, nullptr, rightElements, outputBatch, false);
                 break;
             case omniruntime::type::DataTypeId::OMNI_INT:
+            case omniruntime::type::DataTypeId::OMNI_DATE32:
                 insertRight<int32_t>(colIdx, nullptr, rightElements, outputBatch, false);
                 break;
             case omniruntime::type::DataTypeId::OMNI_LONG:
+            case omniruntime::type::DataTypeId::OMNI_TIMESTAMP:
+            case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
+            case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE:
                 insertRight<int64_t>(colIdx, nullptr, rightElements, outputBatch, false);
                 break;
             case omniruntime::type::DataTypeId::OMNI_DOUBLE:
@@ -578,7 +770,7 @@ void WindowJoinOperator<KeyType>::buildLeftNull(
 
 template <typename KeyType>
 inline void WindowJoinOperator<KeyType>::buildSemiAnti(
-    std::vector<int64_t>* elements, omnistream::VectorBatch* outputBatch, bool isSemi, std::set<int>* matchedSet)
+    std::vector<RowData*>* elements, omnistream::VectorBatch* outputBatch, bool isSemi, std::set<int>* matchedSet)
 {
 }
 
@@ -586,7 +778,7 @@ template <typename KeyType>
 void WindowJoinOperator<KeyType>::processBatch(
     omnistream::VectorBatch* batch,
     int windowEndIndex,
-    WindowListState<KeyType, int64_t, int64_t>* recordState,
+    WindowListState<KeyType, int64_t, RowData*>* recordState,
     bool isLeftSide)
 {
     auto batchGuard = std::unique_ptr<omnistream::VectorBatch>(batch);
@@ -594,134 +786,83 @@ void WindowJoinOperator<KeyType>::processBatch(
     keySelector = isLeftSide ? this->keySelectorLeft.get() : this->keySelectorRight.get();
 
     auto rowCount = batchGuard->GetRowCount();
-    reuseKeys_.resize(rowCount);
-    reuseComboIds_.resize(rowCount, INVALID_COMBO_ID);
-    reuseWindowEndTimes_.resize(rowCount);
+
     for (int i = 0; i < rowCount; i++) {
+        // processElement();
         int64_t windowEndTime =
             reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(batchGuard->Get(windowEndIndex))->GetValue(i);
         if (TimeWindowUtil::isWindowFired(windowEndTime, internalTimerService->currentWatermark(), shiftTimeZone)) {
+            // Aligns with Flink: late elements are dropped (and counted) per side.
+            if (isLeftSide) {
+                if (leftNumLateRecordsDropped != nullptr) {
+                    leftNumLateRecordsDropped->Inc();
+                }
+            } else {
+                if (rightNumLateRecordsDropped != nullptr) {
+                    rightNumLateRecordsDropped->Inc();
+                }
+            }
             continue;
         }
-        reuseWindowEndTimes_[i] = windowEndTime;
+        // reuseWindowEndTimes_[i] = windowEndTime;
         auto key = keySelector->getKey(batchGuard.get(), i);
-        reuseKeys_[i] = key;
 
-        auto keyGroup = KeyGroupRangeAssignment<KeyType>::assignToKeyGroup(key, maxParallelism_);
-        auto& oldRowIds = reuseOldRowIdsByKeyGroup_[keyGroup];
-        auto newRowId = static_cast<int32_t>(oldRowIds.size());
-        auto comboId = VectorBatchUtil::getComboId(keyGroup, recordState->getNextSequenceNumber(keyGroup), newRowId);
-        reuseComboIds_[i] = comboId;
-
-        oldRowIds.push_back(i);
-    }
-
-    for (int i = 0; i < rowCount; i++) {
-        auto comboId = reuseComboIds_[i];
-        if (comboId == INVALID_COMBO_ID) {
-            continue;
-        }
-        auto key = reuseKeys_[i];
         this->setCurrentKey(key);
-        auto windowEndTime = reuseWindowEndTimes_[i];
-
-        // TODO: use addAll
-        recordState->add(windowEndTime, static_cast<int64_t>(comboId));
+        auto inputRow = std::unique_ptr<RowData>(batchGuard->extractRowData(i));
+        if (!RowDataUtil::isAccumulateMsg(inputRow->getRowKind())) {
+            // Aligns with Flink: window join cannot handle retraction (DELETE/UPDATE_BEFORE) input.
+            THROW_LOGIC_EXCEPTION("Window join could not handle retraction input stream");
+        }
+        recordState->add(windowEndTime, inputRow.get());
+        if (stateType_ == omnistream::StateType::HEAP) {
+            inputRow.release();
+        }
         internalTimerService->registerEventTimeTimer(
             windowEndTime, TimeWindowUtil::toEpochMillsForTimer(windowEndTime - 1, shiftTimeZone));
     }
-
-    bool shouldSplitVectorBatch =
-        reuseOldRowIdsByKeyGroup_.size() > 1 ||
-        (reuseOldRowIdsByKeyGroup_.size() == 1 && reuseOldRowIdsByKeyGroup_.begin()->second.size() != rowCount);
-
-    for (auto& [keyGroup, oldRowIds] : reuseOldRowIdsByKeyGroup_) {
-        auto sequenceNumber = recordState->getNextSequenceNumber(keyGroup);
-        omnistream::VectorBatch* splitBatch;
-        if (shouldSplitVectorBatch) {
-            splitBatch = VectorBatchUtil::buildNewVectorBatchByRowIds(batch, oldRowIds);
-        } else {
-            splitBatch = batchGuard.release();
-        }
-        auto maxTimestamp = splitBatch->setMaxTimestamp(windowEndIndex);
-        reuseVectorBatchByKeyGroup_[keyGroup] = splitBatch;
-        if (isLeftSide) {
-            leftBatchCleanupInfos.push_back({keyGroup, sequenceNumber, maxTimestamp});
-        } else {
-            rightBatchCleanupInfos.push_back({keyGroup, sequenceNumber, maxTimestamp});
-        }
-    }
-
-    recordState->addVectorBatches(reuseVectorBatchByKeyGroup_);
-
-    // clean up
-    if (stateType_ != omnistream::StateType::HEAP) {
-        for (auto& [keyGroup, vectorBatch] : reuseVectorBatchByKeyGroup_) {
-            delete vectorBatch;
-        }
-    }
-
-    if constexpr (std::is_pointer_v<KeyType>) {
-        for (auto& key : reuseKeys_) {
-            delete key;
-        }
-    }
-    reuseVectorBatchByKeyGroup_.clear();
-    reuseOldRowIdsByKeyGroup_.clear();
-    reuseKeys_.clear();
-    reuseComboIds_.clear();
-    reuseWindowEndTimes_.clear();
 }
 
 template <typename KeyType>
 template <typename TYPE>
 inline void WindowJoinOperator<KeyType>::insertLeft(
     int colIdx,
-    std::vector<int64_t>* leftElements,
-    std::vector<int64_t>* rightElements,
+    std::vector<RowData*>* leftElements,
+    std::vector<RowData*>* rightElements,
     omnistream::VectorBatch* outputBatch,
-    bool isInner)
+    bool isInner,
+    bool rightMajor)
 {
     auto num = leftElements->size();
-    auto keyGroups = std::vector<int32_t>(num);
-    auto sequenceNumbers = std::vector<uint32_t>(num);
-    auto rowIds = std::vector<int32_t>(num);
-    for (auto i = 0; i < num; i++) {
-        auto comboId = static_cast<ComboId>(leftElements->at(i));
-        keyGroups.at(i) = VectorBatchUtil::getKeyGroup(comboId);
-        sequenceNumbers.at(i) = VectorBatchUtil::getSequenceNumber(comboId);
-        rowIds.at(i) = VectorBatchUtil::getRowId(comboId);
-    }
     auto col = reinterpret_cast<omniruntime::vec::Vector<TYPE>*>(outputBatch->Get(colIdx));
+    auto writeRow = [&](RowData* row, int rowIdx) {
+        if (row->isNullAt(colIdx)) {
+            col->SetNull(rowIdx);
+        } else {
+            col->SetValue(rowIdx, getRowValue<TYPE>(row, colIdx));
+        }
+    };
     if (isNonEquiCondition || !isInner) {
         int rowIdx = 0;
         for (int j = 0; j < num; j++) {
-            auto keyGroup = keyGroups[j];
-            auto sequenceNumber = sequenceNumbers[j];
-            auto rowId = rowIds[j];
-            auto batch = leftWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = batch->template GetValueAt<TYPE>(colIdx, rowId);
-            col->SetValue(rowIdx, value);
+            writeRow(leftElements->at(j), rowIdx);
             rowIdx++;
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
+        }
+    } else if (rightMajor) {
+        // right-major cartesian: row = i * leftSize + j (i = right index, j = left index)
+        int rowIdx = 0;
+        for (size_t i = 0; i < rightElements->size(); i++) {
+            for (int j = 0; j < num; j++) {
+                writeRow(leftElements->at(j), rowIdx);
+                rowIdx++;
             }
         }
     } else {
         int rowIdx = 0;
         for (int j = 0; j < num; j++) {
-            auto keyGroup = keyGroups[j];
-            auto sequenceNumber = sequenceNumbers[j];
-            auto rowId = rowIds[j];
-            auto batch = leftWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = batch->template GetValueAt<TYPE>(colIdx, rowId);
             for (size_t i = 0; i < rightElements->size(); i++) {
-                col->SetValue(i + rowIdx, value);
+                writeRow(leftElements->at(j), i + rowIdx);
             }
             rowIdx += rightElements->size();
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
-            }
         }
     }
 }
@@ -729,25 +870,35 @@ inline void WindowJoinOperator<KeyType>::insertLeft(
 template <typename KeyType>
 void WindowJoinOperator<KeyType>::insertLeftVarchar(
     int colIdx,
-    std::vector<int64_t>* leftElements,
-    std::vector<int64_t>* rightElements,
+    std::vector<RowData*>* leftElements,
+    std::vector<RowData*>* rightElements,
     omnistream::VectorBatch* outputBatch,
-    bool isInner)
+    bool isInner,
+    bool rightMajor)
 {
     using varcharVecType = omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>;
     auto col = reinterpret_cast<varcharVecType*>(outputBatch->Get(colIdx));
+    auto writeRow = [&](RowData* row, int rowIdx) {
+        if (row->isNullAt(colIdx)) {
+            col->SetNull(rowIdx);
+        } else {
+            col->SetValue(rowIdx, row->getStringView(colIdx));
+        }
+    };
     if (isNonEquiCondition || !isInner) {
         int rowIdx = 0;
         for (auto element : *leftElements) {
-            auto keyGroup = VectorBatchUtil::getKeyGroup(element);
-            auto sequenceNumber = VectorBatchUtil::getSequenceNumber(element);
-            auto rowId = VectorBatchUtil::getRowId(element);
-            auto batch = leftWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = reinterpret_cast<varcharVecType*>(batch->Get(colIdx))->GetValue(rowId);
-            col->SetValue(rowIdx, value);
+            writeRow(element, rowIdx);
             rowIdx++;
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
+        }
+    } else if (rightMajor) {
+        // right-major cartesian: row = i * leftSize + j (i = right index, j = left index)
+        int rowIdx = 0;
+        auto num = leftElements->size();
+        for (size_t i = 0; i < rightElements->size(); i++) {
+            for (int j = 0; j < num; j++) {
+                writeRow(leftElements->at(j), rowIdx);
+                rowIdx++;
             }
         }
     } else {
@@ -756,25 +907,12 @@ void WindowJoinOperator<KeyType>::insertLeftVarchar(
         auto keyGroups = std::vector<int32_t>(num);
         auto sequenceNumbers = std::vector<uint32_t>(num);
         auto rowIds = std::vector<int32_t>(num);
-        for (auto i = 0; i < num; i++) {
-            auto comboId = static_cast<ComboId>(leftElements->at(i));
-            keyGroups.at(i) = VectorBatchUtil::getKeyGroup(comboId);
-            sequenceNumbers.at(i) = VectorBatchUtil::getSequenceNumber(comboId);
-            rowIds.at(i) = VectorBatchUtil::getRowId(comboId);
-        }
+
         for (int j = 0; j < num; j++) {
-            auto keyGroup = keyGroups[j];
-            auto sequenceNumber = sequenceNumbers[j];
-            auto rowId = rowIds[j];
-            auto batch = leftWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = reinterpret_cast<varcharVecType*>(batch->Get(colIdx))->GetValue(rowId);
             for (size_t i = 0; i < rightElements->size(); i++) {
-                col->SetValue(i + rowIdx, value);
+                writeRow(leftElements->at(j), i + rowIdx);
             }
             rowIdx += rightElements->size();
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
-            }
         }
     }
 }
@@ -783,49 +921,40 @@ template <typename KeyType>
 template <typename TYPE>
 inline void WindowJoinOperator<KeyType>::insertRight(
     int colIdx,
-    std::vector<int64_t>* leftElements,
-    std::vector<int64_t>* rightElements,
+    std::vector<RowData*>* leftElements,
+    std::vector<RowData*>* rightElements,
     omnistream::VectorBatch* outputBatch,
-    bool isInner)
+    bool isInner,
+    bool rightMajor)
 {
     auto num = rightElements->size();
-    auto keyGroups = std::vector<int32_t>(num);
-    auto sequenceNumbers = std::vector<uint32_t>(num);
-    auto rowIds = std::vector<int32_t>(num);
-    for (auto i = 0; i < num; i++) {
-        auto comboId = static_cast<ComboId>(rightElements->at(i));
-        keyGroups.at(i) = VectorBatchUtil::getKeyGroup(comboId);
-        sequenceNumbers.at(i) = VectorBatchUtil::getSequenceNumber(comboId);
-        rowIds.at(i) = VectorBatchUtil::getRowId(comboId);
-    }
     auto col = reinterpret_cast<omniruntime::vec::Vector<TYPE>*>(outputBatch->Get(colIdx));
+    auto writeRow = [&](RowData* row, int rowIdx) {
+        int srcCol = colIdx - leftTypes.size();
+        if (row->isNullAt(srcCol)) {
+            col->SetNull(rowIdx);
+        } else {
+            col->SetValue(rowIdx, getRowValue<TYPE>(row, srcCol));
+        }
+    };
     if (isNonEquiCondition || !isInner) {
         int rowIdx = 0;
         for (int i = 0; i < num; i++) {
-            auto keyGroup = keyGroups[i];
-            auto sequenceNumber = sequenceNumbers[i];
-            auto rowId = rowIds[i];
-            auto batch = rightWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = batch->template GetValueAt<TYPE>(colIdx - leftTypes.size(), rowId);
-            col->SetValue(rowIdx, value);
+            writeRow(rightElements->at(i), rowIdx);
             rowIdx++;
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
+        }
+    } else if (rightMajor) {
+        // right-major cartesian: row = i * leftSize + j (i = right index, j = left index)
+        auto leftSize = leftElements->size();
+        for (size_t i = 0; i < rightElements->size(); i++) {
+            for (size_t j = 0; j < leftSize; j++) {
+                writeRow(rightElements->at(i), i * leftSize + j);
             }
         }
     } else {
         for (size_t i = 0; i < rightElements->size(); i++) {
-            auto keyGroup = keyGroups[i];
-            auto sequenceNumber = sequenceNumbers[i];
-            auto rowId = rowIds[i];
-            auto batch = rightWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = batch->template GetValueAt<TYPE>(colIdx - leftTypes.size(), rowId);
             for (size_t j = 0; j < leftElements->size(); j++) {
-                int valIdx = i + leftElements->size() * j;
-                col->SetValue(valIdx, value);
-            }
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
+                writeRow(rightElements->at(i), j * rightElements->size() + i);
             }
         }
     }
@@ -834,50 +963,47 @@ inline void WindowJoinOperator<KeyType>::insertRight(
 template <typename KeyType>
 void WindowJoinOperator<KeyType>::insertRightVarchar(
     int colIdx,
-    std::vector<int64_t>* leftElements,
-    std::vector<int64_t>* rightElements,
+    std::vector<RowData*>* leftElements,
+    std::vector<RowData*>* rightElements,
     omnistream::VectorBatch* outputBatch,
-    bool isInner)
+    bool isInner,
+    bool rightMajor)
 {
     using varcharVecType = omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>;
     auto col = reinterpret_cast<varcharVecType*>(outputBatch->Get(colIdx));
+    auto writeRow = [&](RowData* row, int rowIdx) {
+        int srcCol = colIdx - leftTypes.size();
+        if (row->isNullAt(srcCol)) {
+            col->SetNull(rowIdx);
+        } else {
+            col->SetValue(rowIdx, row->getStringView(srcCol));
+        }
+    };
     if (isNonEquiCondition || !isInner) {
         int rowIdx = 0;
         for (auto element : *rightElements) {
-            auto keyGroup = VectorBatchUtil::getKeyGroup(element);
-            auto sequenceNumber = VectorBatchUtil::getSequenceNumber(element);
-            auto rowId = VectorBatchUtil::getRowId(element);
-            auto batch = rightWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = reinterpret_cast<varcharVecType*>(batch->Get(colIdx - leftTypes.size()))->GetValue(rowId);
-            col->SetValue(rowIdx, value);
+            writeRow(element, rowIdx);
             rowIdx++;
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
+        }
+    } else if (rightMajor) {
+        // right-major cartesian: row = i * leftSize + j (i = right index, j = left index)
+        int rowIdx = 0;
+        auto leftSize = leftElements->size();
+        for (size_t i = 0; i < rightElements->size(); i++) {
+            for (size_t j = 0; j < leftSize; j++) {
+                writeRow(rightElements->at(i), rowIdx);
+                rowIdx++;
             }
         }
     } else {
-        auto num = rightElements->size();
-        auto keyGroups = std::vector<int32_t>(num);
-        auto sequenceNumbers = std::vector<uint32_t>(num);
-        auto rowIds = std::vector<int32_t>(num);
-        for (auto i = 0; i < num; i++) {
-            auto comboId = static_cast<ComboId>(rightElements->at(i));
-            keyGroups.at(i) = VectorBatchUtil::getKeyGroup(comboId);
-            sequenceNumbers.at(i) = VectorBatchUtil::getSequenceNumber(comboId);
-            rowIds.at(i) = VectorBatchUtil::getRowId(comboId);
-        }
-        for (size_t i = 0; i < rightElements->size(); i++) {
-            auto keyGroup = keyGroups[i];
-            auto sequenceNumber = sequenceNumbers[i];
-            auto rowId = rowIds[i];
-            auto batch = rightWindowState->getVectorBatch(keyGroup, sequenceNumber);
-            auto value = reinterpret_cast<varcharVecType*>(batch->Get(colIdx - leftTypes.size()))->GetValue(rowId);
-            for (size_t j = 0; j < leftElements->size(); j++) {
-                int valIdx = i + leftElements->size() * j;
-                col->SetValue(valIdx, value);
-            }
-            if (stateType_ != omnistream::StateType::HEAP) {
-                delete batch;
+        // LargeStringContainer::SetValue only supports sequential ascending writes, so the
+        // right-side VARCHAR columns must be filled in row-major order (same layout as
+        // insertLeft/insertLeftVarchar: row = j * rightElements->size() + i).
+        int rowIdx = 0;
+        for (size_t j = 0; j < leftElements->size(); j++) {
+            for (size_t i = 0; i < rightElements->size(); i++) {
+                writeRow(rightElements->at(i), rowIdx);
+                rowIdx++;
             }
         }
     }
@@ -914,54 +1040,86 @@ void WindowJoinOperator<KeyType>::getAllColRefs(nlohmann::json& config)
 }
 
 template <typename KeyType>
-bool WindowJoinOperator<KeyType>::filter(ComboId leftElement, ComboId rightElement)
+bool WindowJoinOperator<KeyType>::filter(RowData* leftRow, RowData* rightRow)
 {
-    if (isNonEquiCondition) {
-        auto leftKeyGroup = VectorBatchUtil::getKeyGroup(leftElement);
-        auto leftSequenceNumber = VectorBatchUtil::getSequenceNumber(leftElement);
-        auto leftRowId = VectorBatchUtil::getRowId(leftElement);
-
-        auto rightKeyGroup = VectorBatchUtil::getKeyGroup(rightElement);
-        auto rightSequenceNumber = VectorBatchUtil::getSequenceNumber(rightElement);
-        auto rightRowId = VectorBatchUtil::getRowId(rightElement);
-
-        int64_t* vals = new int64_t[totalNumOfCols];
-        bool* nulls = new bool[totalNumOfCols];
-        auto resultBool = new bool(false);
-        auto batches = std::vector<omnistream::VectorBatch*>();
-
-        for (auto col : colRefsForNonEquiCondition) {
-            omnistream::VectorBatch* batch;
-            omniruntime::vec::BaseVector* vector;
-            if (col < static_cast<int>(leftTypes.size())) {
-                batch = leftWindowState->getVectorBatch(leftKeyGroup, leftSequenceNumber);
-                vector = batch->Get(col);
-            } else {
-                batch = rightWindowState->getVectorBatch(rightKeyGroup, rightSequenceNumber);
-                vector = batch->Get(col - leftTypes.size());
-            }
-            batches.push_back(batch);
-            filterFuncPtrs[col](
-                vector, static_cast<size_t>(col) < leftTypes.size() ? leftRowId : rightRowId, col, vals, nulls);
-        }
-
-        omniruntime::op::ExecutionContext context;
-
-        auto result = generatedFilter(vals, nulls, nullptr, resultBool, nullptr, (int64_t)(&context));
-
-        delete[] vals;
-        delete[] nulls;
-        delete resultBool;
-        if (stateType_ != omnistream::StateType::HEAP) {
-            // Notice: The logic of the filter seems to compare pointers directly, so the batch memory can only be
-            // deleted at the end.
-            for (auto batch_ : batches) {
-                delete batch_;
-                batch_ = nullptr;
-            }
-        }
-        return result;
-    } else {
+    if (!isNonEquiCondition) {
         return true;
     }
+
+    std::vector<int64_t> vals(totalNumOfCols, 0);
+    std::vector<int32_t> lengths(totalNumOfCols, 0);
+    std::vector<uint8_t> nulls(totalNumOfCols, 0);
+    bool resultBool = false;
+
+    const int leftColsCount = static_cast<int>(leftTypes.size());
+
+    // Populate vals, lengths and nulls directly from RowData
+    for (int col : colRefsForNonEquiCondition) {
+        if (col < leftColsCount) {
+            extractRowValueToFilterArray(leftRow, col, col, vals.data(), lengths.data(), nulls.data(), leftTypes[col]);
+        } else {
+            int rightColIdx = col - leftColsCount;
+            extractRowValueToFilterArray(
+                rightRow, rightColIdx, col, vals.data(), lengths.data(), nulls.data(), rightTypes[rightColIdx]);
+        }
+    }
+
+    omniruntime::op::ExecutionContext context;
+    bool result = generatedFilter(
+        vals.data(),
+        reinterpret_cast<bool*>(nulls.data()),
+        lengths.data(),
+        &resultBool,
+        nullptr,
+        reinterpret_cast<int64_t>(&context));
+
+    return result;
+}
+
+template <typename KeyType>
+bool WindowJoinOperator<KeyType>::hasFilteredNullKey(RowData* row, bool isLeft)
+{
+    constexpr bool keyCarriesNull =
+        KeyTypeTraits<KeyType>::isRowKey || KeyTypeTraits<KeyType>::isSharedRowKey;
+    const auto& keyIndexes = isLeft ? leftKeyIndex : rightKeyIndex;
+    for (size_t i = 0; i < keyIndexes.size(); i++) {
+        if (!row->isNullAt(keyIndexes[i])) {
+            continue;
+        }
+        if constexpr (keyCarriesNull) {
+            // Row keys preserve NULL: the NULL row lives in its own key group, and whether it
+            // matches is decided solely by the planner-declared filterNullKeys (all-false means
+            // the null group matches, mirroring Flink's JoinConditionWithNullFilters).
+            if (i < filterNullKeys.size() && filterNullKeys[i]) {
+                return true;
+            }
+        } else {
+            // Scalar keys cannot carry the null flag: the raw value is read verbatim, so a NULL
+            // row collapses into an arbitrary key group and may mix with real rows. Any actual
+            // null key must go through the split path to avoid a false cartesian.
+            return true;
+        }
+    }
+    return false;
+}
+
+template <typename KeyType>
+bool WindowJoinOperator<KeyType>::hasAnyFilteredNull(const std::vector<RowData*>* records, bool isLeft)
+{
+    if (records == nullptr || records->empty()) {
+        return false;
+    }
+    constexpr bool keyCarriesNull =
+        KeyTypeTraits<KeyType>::isRowKey || KeyTypeTraits<KeyType>::isSharedRowKey;
+    if constexpr (keyCarriesNull) {
+        if (filterNullKeys.empty()) {
+            return false;
+        }
+    }
+    for (RowData* row : *records) {
+        if (hasFilteredNullKey(row, isLeft)) {
+            return true;
+        }
+    }
+    return false;
 }

@@ -11,7 +11,7 @@ class InnerJoinOperator : public WindowJoinOperator<KeyType> {
 public:
     InnerJoinOperator(
         const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer);
-    void join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords) override;
+    void join(std::vector<RowData*>* leftRecords, std::vector<RowData*>* rightRecords) override;
 };
 
 template <typename KeyType>
@@ -22,7 +22,7 @@ InnerJoinOperator<KeyType>::InnerJoinOperator(
 }
 
 template <typename KeyType>
-void InnerJoinOperator<KeyType>::join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords)
+void InnerJoinOperator<KeyType>::join(std::vector<RowData*>* leftRecords, std::vector<RowData*>* rightRecords)
 {
     if (leftRecords == nullptr || rightRecords == nullptr) {
         return;
@@ -34,11 +34,12 @@ void InnerJoinOperator<KeyType>::join(std::vector<int64_t>* leftRecords, std::ve
         this->output->collect(outputBatch);
         return;
     }
-    std::vector<int64_t> filteredLeft;
-    std::vector<int64_t> filteredRight;
+
+    std::vector<RowData*> filteredLeft;
+    std::vector<RowData*> filteredRight;
     for (auto leftRecord : *leftRecords) {
         for (auto rightRecord : *rightRecords) {
-            if (this->filter(static_cast<ComboId>(leftRecord), static_cast<ComboId>(rightRecord))) {
+            if (this->filter(static_cast<RowData*>(leftRecord), static_cast<RowData*>(rightRecord))) {
                 filteredLeft.push_back(leftRecord);
                 filteredRight.push_back(rightRecord);
             }
@@ -60,7 +61,7 @@ public:
         TypeSerializer* leftSerializer,
         TypeSerializer* rightSerializer,
         bool isAntiJoin);
-    void join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords) override;
+    void join(std::vector<RowData*>* leftRecords, std::vector<RowData*>* rightRecords) override;
 
 private:
     bool isAntiJoin;
@@ -79,7 +80,7 @@ SemiAntiJoinOperator<KeyType>::SemiAntiJoinOperator(
 }
 
 template <typename KeyType>
-void SemiAntiJoinOperator<KeyType>::join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords)
+void SemiAntiJoinOperator<KeyType>::join(std::vector<RowData*>* leftRecords, std::vector<RowData*>* rightRecords)
 {
 }
 
@@ -95,109 +96,6 @@ AbstractOuterJoinOperator<KeyType>::AbstractOuterJoinOperator(
     const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer)
     : WindowJoinOperator<KeyType>(config, output, leftSerializer, rightSerializer)
 {
-}
-
-template <typename KeyType>
-class LeftOuterJoinOperator : public AbstractOuterJoinOperator<KeyType> {
-public:
-    LeftOuterJoinOperator(
-        const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer);
-    void join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords) override;
-};
-
-template <typename KeyType>
-LeftOuterJoinOperator<KeyType>::LeftOuterJoinOperator(
-    const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer)
-    : AbstractOuterJoinOperator<KeyType>(config, output, leftSerializer, rightSerializer)
-{
-}
-
-template <typename KeyType>
-void LeftOuterJoinOperator<KeyType>::join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords)
-{
-    // map = key : <left rows, right rows>
-    if (leftRecords != nullptr && rightRecords != nullptr) {
-        auto outputBatch =
-            omnistream::VectorBatch::CreateVectorBatch(leftRecords->size() * rightRecords->size(), this->outputTypes);
-        this->buildInner(leftRecords, rightRecords, outputBatch);
-        AbstractStreamOperator<KeyType>::output->collect(outputBatch);
-    }
-
-    if (leftRecords != nullptr && rightRecords == nullptr) {
-        auto outputBatch = omnistream::VectorBatch::CreateVectorBatch(leftRecords->size(), this->outputTypes);
-        this->buildRightNull(leftRecords, outputBatch);
-        AbstractStreamOperator<KeyType>::output->collect(outputBatch);
-    }
-}
-
-template <typename KeyType>
-class RightOuterJoinOperator : public AbstractOuterJoinOperator<KeyType> {
-public:
-    RightOuterJoinOperator(
-        const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer);
-    void join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords) override;
-};
-
-template <typename KeyType>
-RightOuterJoinOperator<KeyType>::RightOuterJoinOperator(
-    const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer)
-    : AbstractOuterJoinOperator<KeyType>(config, output, leftSerializer, rightSerializer)
-{
-}
-
-template <typename KeyType>
-void RightOuterJoinOperator<KeyType>::join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords)
-{
-    if (leftRecords != nullptr && rightRecords != nullptr) {
-        auto outputBatch =
-            omnistream::VectorBatch::CreateVectorBatch(leftRecords->size() * rightRecords->size(), this->outputTypes);
-        this->buildInner(leftRecords, rightRecords, outputBatch);
-        AbstractStreamOperator<KeyType>::output->collect(outputBatch);
-    }
-
-    if (rightRecords != nullptr && leftRecords == nullptr) {
-        auto outputBatch = omnistream::VectorBatch::CreateVectorBatch(rightRecords->size(), this->outputTypes);
-        this->buildLeftNull(rightRecords, outputBatch);
-        AbstractStreamOperator<KeyType>::output->collect(outputBatch);
-    }
-}
-
-template <typename KeyType>
-class FullOuterJoinOperator : public AbstractOuterJoinOperator<KeyType> {
-public:
-    FullOuterJoinOperator(
-        const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer);
-    void join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords) override;
-};
-
-template <typename KeyType>
-FullOuterJoinOperator<KeyType>::FullOuterJoinOperator(
-    const nlohmann::json& config, Output* output, TypeSerializer* leftSerializer, TypeSerializer* rightSerializer)
-    : AbstractOuterJoinOperator<KeyType>(config, output, leftSerializer, rightSerializer)
-{
-}
-
-template <typename KeyType>
-void FullOuterJoinOperator<KeyType>::join(std::vector<int64_t>* leftRecords, std::vector<int64_t>* rightRecords)
-{
-    if (leftRecords != nullptr && rightRecords != nullptr) {
-        auto outputBatch =
-            omnistream::VectorBatch::CreateVectorBatch(leftRecords->size() * rightRecords->size(), this->outputTypes);
-        this->buildInner(leftRecords, rightRecords, outputBatch);
-        AbstractStreamOperator<KeyType>::output->collect(outputBatch);
-    }
-
-    if (leftRecords != nullptr && rightRecords == nullptr) {
-        auto outputBatch = omnistream::VectorBatch::CreateVectorBatch(leftRecords->size(), this->outputTypes);
-        this->buildRightNull(leftRecords, outputBatch);
-        AbstractStreamOperator<KeyType>::output->collect(outputBatch);
-    }
-
-    if (rightRecords != nullptr && leftRecords == nullptr) {
-        auto outputBatch = omnistream::VectorBatch::CreateVectorBatch(rightRecords->size(), this->outputTypes);
-        this->buildLeftNull(rightRecords, outputBatch);
-        AbstractStreamOperator<KeyType>::output->collect(outputBatch);
-    }
 }
 
 #endif // OMNISTREAM_WINDOWOPERATORS_H
