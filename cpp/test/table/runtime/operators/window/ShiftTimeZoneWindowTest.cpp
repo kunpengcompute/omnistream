@@ -9,6 +9,7 @@
  * See the Mulan PSL v2 for more details.
  */
 
+#include <ctime>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
@@ -193,4 +194,78 @@ TEST(ShiftTimeZoneWindowTest, WindowJoinLateDetectionWithAsiaShanghai)
     const int64_t triggerTime = TimeWindowUtil::toEpochMillsForTimer(windowEnd - 1, "Asia/Shanghai");
     EXPECT_FALSE(TimeWindowUtil::isWindowFired(windowEnd, triggerTime - 1, "Asia/Shanghai"));
     EXPECT_TRUE(TimeWindowUtil::isWindowFired(windowEnd, triggerTime, "Asia/Shanghai"));
+}
+
+// Epoch millis of a UTC wall-clock label, e.g. label "2021-03-14T02:00:00" for the local
+// wall-clock 02:00:00 in the shift timezone. timegm interprets the fields as UTC regardless
+// of the process TZ, so this is independent of the current TZ environment.
+int64_t UtcLabelMillis(int year, int month, int day, int hour, int minute, int second, int millis)
+{
+    struct tm t{};
+    t.tm_year = year - 1900;
+    t.tm_mon = month - 1;
+    t.tm_mday = day;
+    t.tm_hour = hour;
+    t.tm_min = minute;
+    t.tm_sec = second;
+    return timegm(&t) * 1000LL + millis;
+}
+
+// Expected values mirror Flink TimeWindowUtilTest#testDaylightSaving (America/Los_Angeles).
+// America/Los_Angeles spring-forward 2021-03-14 02:00 local is skipped (PST -> PDT): the
+// labels 02:00..02:59 have no valid epoch, so the timer must fire at 03:00 PDT (10:00 UTC)
+// the moment the skipped hour has passed.
+TEST(ShiftTimeZoneWindowTest, ToEpochMillsForTimerSpringForwardLosAngeles)
+{
+    const std::string tz = "America/Los_Angeles";
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 0, 0, 0, 0), tz), 1615708800000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 1, 0, 0, 0), tz), 1615712400000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 2, 0, 0, 0), tz), 1615716000000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 2, 30, 0, 0), tz), 1615716000000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 2, 59, 59, 0), tz), 1615716000000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 3, 0, 0, 0), tz), 1615716000000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 3, 30, 0, 0), tz), 1615717800000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 3, 14, 3, 59, 59, 0), tz), 1615719599000L);
+}
+
+// America/Los_Angeles fall-back 2021-11-07 01:00 local occurs twice (PDT then PST). The
+// timer must register at the second/later occurrence so that data of both repeated hours is
+// collected before the window fires.
+TEST(ShiftTimeZoneWindowTest, ToEpochMillsForTimerFallBackLosAngeles)
+{
+    const std::string tz = "America/Los_Angeles";
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 11, 7, 0, 0, 0, 0), tz), 1636268400000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 11, 7, 0, 0, 1, 0), tz), 1636268401000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 11, 7, 1, 0, 0, 0), tz), 1636275600000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 11, 7, 1, 59, 59, 0), tz), 1636279199000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 11, 7, 2, 0, 0, 0), tz), 1636279200000L);
+    EXPECT_EQ(TimeWindowUtil::toEpochMillsForTimer(UtcLabelMillis(2021, 11, 7, 2, 0, 1, 0), tz), 1636279201000L);
+}
+
+// A window ending at the shifted 2021-03-14 03:00 (the first valid hour after the LA gap)
+// must fire at 03:00 PDT = 1615716000000, i.e. immediately once the skipped hour has passed.
+// The naive libc mktime normalization would instead register ~10:59:59.999Z and fire about
+// one hour late.
+TEST(ShiftTimeZoneWindowTest, IsWindowFiredAcrossSkippedHour)
+{
+    const int64_t windowEnd = UtcLabelMillis(2021, 3, 14, 3, 0, 0, 0);
+    const int64_t triggerTime = TimeWindowUtil::toEpochMillsForTimer(windowEnd - 1, "America/Los_Angeles");
+    EXPECT_EQ(triggerTime, 1615716000000L);
+    EXPECT_FALSE(TimeWindowUtil::isWindowFired(windowEnd, triggerTime - 1, "America/Los_Angeles"));
+    EXPECT_TRUE(TimeWindowUtil::isWindowFired(windowEnd, triggerTime, "America/Los_Angeles"));
+}
+
+// A window ending at the shifted 2021-11-07 02:00 (right after the LA repeated hour) must
+// fire only after BOTH occurrences of local 01:00 have passed, i.e. at 1636279199999
+// (09:59:59.999Z, end of the second 01:00 hour). At 1636275599999 (end of the first 01:00
+// hour) the window must NOT be considered fired, otherwise the second hour's rows would be
+// wrongly dropped as late.
+TEST(ShiftTimeZoneWindowTest, IsWindowFiredAfterFallBackOverlap)
+{
+    const int64_t windowEnd = UtcLabelMillis(2021, 11, 7, 2, 0, 0, 0);
+    const int64_t triggerTime = TimeWindowUtil::toEpochMillsForTimer(windowEnd - 1, "America/Los_Angeles");
+    EXPECT_EQ(triggerTime, 1636279199999L);
+    EXPECT_FALSE(TimeWindowUtil::isWindowFired(windowEnd, 1636275599999L, "America/Los_Angeles"));
+    EXPECT_FALSE(TimeWindowUtil::isWindowFired(windowEnd, triggerTime - 1, "America/Los_Angeles"));
+    EXPECT_TRUE(TimeWindowUtil::isWindowFired(windowEnd, triggerTime, "America/Los_Angeles"));
 }
