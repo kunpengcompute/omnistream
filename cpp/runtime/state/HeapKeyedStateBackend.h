@@ -192,9 +192,14 @@ public:
                         reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, int64_t>*>(stateTablePtr);
                     delete stateTable;
                 } else if (dataId == BackendDataType::ROW_BK) {
-                    auto stateTable =
-                        reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, RowData*>*>(stateTablePtr);
-                    delete stateTable;
+                    if (std::get<2>(pair.second) == BackendDataType::BIGINT_BK) {
+                        auto* stateTable = reinterpret_cast<CopyOnWriteStateTable<K, int64_t, RowData*>*>(stateTablePtr);
+                        delete stateTable;
+                    } else {
+                        auto* stateTable =
+                            reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, RowData*>*>(stateTablePtr);
+                        delete stateTable;
+                    }
                 } else if (dataId == BackendDataType::SET_LONG) {
                     auto stateTable =
                         reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<long>*>*>(stateTablePtr);

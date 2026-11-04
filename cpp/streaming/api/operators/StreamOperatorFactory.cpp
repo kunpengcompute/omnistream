@@ -25,6 +25,7 @@
 #include "StreamGroupedReduceOperator.h"
 #include "table/runtime/operators/aggregate/GroupAggFunction.h"
 #include "table/runtime/operators/deduplicate/RowTimeDeduplicateFunction.h"
+#include "table/runtime/operators/deduplicate/window/RowTimeWindowDeduplicateProcessor.h"
 #include "streaming/api/operators/KeyedProcessOperator.h"
 #include "table/runtime/operators/join/StreamingJoinOperator.h"
 #include "table/runtime/operators/join/StreamingSemiAntiJoinOperator.h"
@@ -44,6 +45,7 @@
 #include "runtime/operators/sink/ConstraintEnforcer.h"
 #include "table/runtime/operators/rank/AppendOnlyTopNFunction.h"
 #include "table/runtime/operators/window/processor/AbstractWindowAggProcessor.h"
+#include "table/runtime/operators/window/SlicingWindowOperator.h"
 #include "table/runtime/operators/rank/FastTop1Function.h"
 #include "table/runtime/operators/join/window/InnerJoinOperator.h"
 #include "runtime/operators/window/AggregateWindowOperator.h"
@@ -192,6 +194,18 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         return static_cast<OneInputStreamOperator*>(op);
     } else if (uniqueName == OPERATOR_NAME_GLOBAL_WINDOW_AGG) {
         const auto description = opConfig.getDescription();
+        if (description.contains("nativeOperatorKind")) {
+            if (description.at("nativeOperatorKind") != "WINDOW_DEDUPLICATE") {
+                throw std::invalid_argument("Unknown SlicingWindowOperator nativeOperatorKind");
+            }
+            auto processor = std::make_unique<RowTimeWindowDeduplicateProcessor>(description, chainOutput);
+            auto op = std::make_unique<SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>>(
+                std::move(processor), description);
+            op->setup();
+            op->setDescription(description);
+            op->setFlinkSavepointUnsupported("WindowDeduplicate cross-engine savepoint is not supported");
+            return static_cast<OneInputStreamOperator*>(op.release());
+        }
         auto processor = std::make_unique<AbstractWindowAggProcessor>(description, chainOutput);
         auto* op = new SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>(std::move(processor), description);
         op->setup();
@@ -357,6 +371,23 @@ StreamOperator* StreamOperatorFactory::CreateGlobalWindowAggOp(
 {
     auto description = opConfig.getDescription();
     nlohmann::json opDescriptionJSON = nlohmann::json::parse(description);
+    if (opDescriptionJSON.contains("nativeOperatorKind")) {
+        if (opDescriptionJSON.at("nativeOperatorKind") != "WINDOW_DEDUPLICATE") {
+            throw std::invalid_argument("Unknown SlicingWindowOperator nativeOperatorKind");
+        }
+        auto processor = std::make_unique<RowTimeWindowDeduplicateProcessor>(opDescriptionJSON, chainOutput);
+        auto op = std::make_unique<SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>>(
+            std::move(processor), opDescriptionJSON);
+        if (task != nullptr) {
+            op->setProcessingTimeService(task->createProcessingTimeService());
+            op->setup(std::move(task));
+        } else {
+            op->setup();
+        }
+        op->setDescription(opDescriptionJSON);
+        op->setFlinkSavepointUnsupported("WindowDeduplicate cross-engine savepoint is not supported");
+        return static_cast<OneInputStreamOperator*>(op.release());
+    }
     auto processor = std::make_unique<AbstractWindowAggProcessor>(opDescriptionJSON, chainOutput);
     auto* op = new SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>(std::move(processor), opDescriptionJSON);
     auto processingTimeService = task->createProcessingTimeService();

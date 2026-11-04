@@ -42,10 +42,8 @@ public:
         windowState->update(value);
     };
 
-    ~WindowValueState() override
-    {
-        delete windowState;
-    };
+    // The keyed backend owns the state; this object only selects its namespace.
+    ~WindowValueState() override = default;
 
     void addVectorBatch(int32_t keyGroup, omnistream::VectorBatch* batch)
     {
