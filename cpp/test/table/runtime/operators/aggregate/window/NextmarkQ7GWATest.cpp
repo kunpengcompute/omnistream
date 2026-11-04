@@ -7,6 +7,7 @@
 #include "OmniOperatorJIT/core/test/util/test_util.h"
 #include "test/core/operators/OutputTest.h"
 #include "table/runtime/operators/window/processor/AbstractWindowAggProcessor.h"
+#include "table/runtime/operators/window/SlicingWindowOperator.h"
 #include "streaming/api/operators/StreamOperatorFactory.h"
 
 using json = nlohmann::json;
