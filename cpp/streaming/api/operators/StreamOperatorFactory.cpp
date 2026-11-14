@@ -53,6 +53,8 @@
 #include "table/runtime/operators/join/window/LeftOuterJoinOperator.h"
 #include "table/runtime/operators/join/window/RightOuterJoinOperator.h"
 #include "table/runtime/operators/join/window/FullOuterJoinOperator.h"
+#include "table/runtime/operators/join/temporal/TemporalRowTimeJoinOperator.h"
+#include "table/runtime/operators/join/temporal/TemporalProcessTimeJoinOperator.h"
 #include "runtime/operators/window/AggregateWindowOperator.h"
 #include "runtime/operators/window/tvf/WindowTableFunctionOperator.h"
 #include "datagen/meituan/JoinSource.h"
@@ -245,6 +247,19 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
         LOG("Operator WindowTableFunctionOperator address " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<OneInputStreamOperator*>(op);
+    } else if (uniqueName == OPERATOR_NAME_TEMPORAL_ROWTIME_JOIN) {
+        auto* op = new TemporalRowTimeJoinOperator<std::shared_ptr<RowData>>(opConfig.getDescription(), chainOutput);
+        op->setProcessingTimeService(new SystemProcessingTimeService());
+        op->setup();
+        op->setFlinkSavepointUnsupported("Temporal row-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
+    } else if (uniqueName == OPERATOR_NAME_TEMPORAL_PROCTIME_JOIN) {
+        auto* op =
+            new TemporalProcessTimeJoinOperator<std::shared_ptr<RowData>>(opConfig.getDescription(), chainOutput);
+        op->setProcessingTimeService(new SystemProcessingTimeService());
+        op->setup();
+        op->setFlinkSavepointUnsupported("Temporal process-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
     } else if (
         uniqueName == OPERATOR_NAME_WINDOW_INNER_JOIN || uniqueName == OPERATOR_NAME_WINDOW_LEFT_OUTER_JOIN ||
         uniqueName == OPERATOR_NAME_WINDOW_RIGHT_OUTER_JOIN || uniqueName == OPERATOR_NAME_WINDOW_FULL_OUTER_JOIN) {
@@ -320,6 +335,20 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         return CreateProcessOp(opDesc, chainOutput, task);
     } else if (operatorID == OPERATOR_NAME_CONSTRAINTENFORCER) {
         return CreateConstraintEnforcerOp(opDesc, chainOutput, task);
+    } else if (operatorID == OPERATOR_NAME_TEMPORAL_ROWTIME_JOIN) {
+        auto description = nlohmann::json::parse(opDesc.getDescription());
+        auto* op = new TemporalRowTimeJoinOperator<std::shared_ptr<RowData>>(description, chainOutput);
+        op->setProcessingTimeService(task->createProcessingTimeService());
+        op->setup(std::move(task));
+        op->setFlinkSavepointUnsupported("Temporal row-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
+    } else if (operatorID == OPERATOR_NAME_TEMPORAL_PROCTIME_JOIN) {
+        auto description = nlohmann::json::parse(opDesc.getDescription());
+        auto* op = new TemporalProcessTimeJoinOperator<std::shared_ptr<RowData>>(description, chainOutput);
+        op->setProcessingTimeService(task->createProcessingTimeService());
+        op->setup(std::move(task));
+        op->setFlinkSavepointUnsupported("Temporal process-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
     } else if (
         operatorID == OPERATOR_NAME_WINDOW_INNER_JOIN || operatorID == OPERATOR_NAME_WINDOW_LEFT_OUTER_JOIN ||
         operatorID == OPERATOR_NAME_WINDOW_RIGHT_OUTER_JOIN || operatorID == OPERATOR_NAME_WINDOW_FULL_OUTER_JOIN) {
@@ -483,8 +512,7 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         }
         return static_cast<OneInputStreamOperator*>(op);
     }
-    if (opDescriptionJSON.value("isRowtime", false) ||
-        (!opConfig.getName().empty() && opConfig.getName()[0] == 'D')) {
+    if (opDescriptionJSON.value("isRowtime", false) || (!opConfig.getName().empty() && opConfig.getName()[0] == 'D')) {
         LOG("Deduplicate description: " << opConfig.getDescription());
         RowTimeDeduplicateFunction* func = new RowTimeDeduplicateFunction(opDescriptionJSON);
         LOG("Deduplicate2");
@@ -558,7 +586,8 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         LOG("Operator KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<OneInputStreamOperator*>(op);
     } else {
-        LOG("KeyedProcessOperator has no matching processFunction/isRowtime; falling back to GroupAggFunction. description: "
+        LOG("KeyedProcessOperator has no matching processFunction/isRowtime; falling back to GroupAggFunction. "
+            "description: "
             << opConfig.getDescription());
         GroupAggFunction* func = new GroupAggFunction(0l, opDescriptionJSON);
         auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);

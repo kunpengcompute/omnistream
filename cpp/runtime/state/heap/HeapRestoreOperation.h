@@ -463,6 +463,12 @@ private:
                     reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, int64_t>*>*>(
                         stateTablePtr);
                 table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
+            } else if (mapKeyId == BackendDataType::BIGINT_BK && mapValId == BackendDataType::ROW_BK) {
+                auto* map = deserializeEmhashMap<int64_t, RowData*>(mapKeySer, mapValSer, valInput);
+                auto* table =
+                    reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, RowData*>*>*>(
+                        stateTablePtr);
+                table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
             } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::INT_BK) {
                 auto* map = deserializeEmhashMap<std::string, int>(mapKeySer, mapValSer, valInput);
                 auto* table =
@@ -473,13 +479,15 @@ private:
                 // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string>.
                 auto* map = deserializeEmhashMap<std::string, std::string>(mapKeySer, mapValSer, valInput);
                 auto* table = reinterpret_cast<
-                    CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<std::string, std::string>*>*>(stateTablePtr);
+                    CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<std::string, std::string>*>*>(
+                    stateTablePtr);
                 table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
             } else if (mapKeyId == BackendDataType::BIGINT_BK && mapValId == BackendDataType::VARCHAR_BK) {
                 // JSON_ARRAYAGG: MapView<VoidNamespace, long, std::string>.
                 auto* map = deserializeEmhashMap<int64_t, std::string>(mapKeySer, mapValSer, valInput);
-                auto* table = reinterpret_cast<
-                    CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, std::string>*>*>(stateTablePtr);
+                auto* table =
+                    reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, std::string>*>*>(
+                        stateTablePtr);
                 table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
             } else if (
                 (mapKeyId == BackendDataType::OBJECT_BK || mapKeyId == BackendDataType::POJO_BK) &&
