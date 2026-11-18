@@ -1,16 +1,25 @@
 # 快速入门
 
-本文以ARM架构的openEuler 22.03 LTS SP4操作系统为例，介绍OmniStream的安装和基本使用方法。
+## OmniStream 介绍
 
-## 组件介绍
+OmniStream 是鲲鹏 BoostKit 大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0000002517961778) 中面向 Flink 的加速特性。Native 化指由 C/C++ 实现并执行 Flink SQL 和 DataStream 中受支持的算子。Java 适配层转换执行计划，C++ 核心运行算子链，可用于含聚合或关联的流式分析作业。支持范围取决于算子、数据类型和状态后端，实际收益以作业对比测试为准。本文演示单容器安装和验证，详见[架构图](../../README.md#architecture-of-omnistream-flink-sql-native)及[约束与限制](../../README.md#约束与限制)。
 
-OmniStream Flink Native化是OmniRuntime的特性之一。OmniStream通过Native Code（C/C++）实现Flink SQL与DataStream算子，在保持Flink原有开发习惯和架构兼容性的基础上，提高查询执行效率。
+## 快速安装 OmniStream
 
-当前OmniStream支持Flink 1.16.3版本。有关OmniStream架构、支持的算子及使用限制，请参见[项目介绍](../../README.md)。
+### 安装前准备
 
-## 快速安装
+本文使用 ARM64（aarch64）、openEuler 22.03 LTS SP4 容器镜像、毕昇 JDK（Java Development Kit，Java 开发工具包）17.0.18-b13，以及 Flink 1.16.3 的 Scala 2.12 发行包。其他部署环境参见[安装指南](./installation_guide.md#操作系统和软件要求)。
 
-按以下步骤创建openEuler容器，并安装和配置所需组件。
+- 在宿主机执行 uname -m，应返回 aarch64。架构不符时，请更换与本文镜像匹配的环境。使用 df -h 检查下载目录和 Docker 存储目录所在文件系统的可用空间，使用 free -h 查看可用内存。空间不足时清理或扩容后再试。
+- 安装 Docker、启动服务需使用 root 或具备相应 sudo 权限的账号。id -u 返回 0 表示当前为 root。Docker 命令需要访问 Docker 服务的权限。若提示权限不足，请按报错命令检查对应权限。
+- 确认命令所在环境能访问系统软件源，以及 mirrors.huaweicloud.com、gitcode.com、repo.maven.apache.org、github.com 和下载跳转地址。若出现域名解析失败或连接超时，在命令所在环境检查 DNS、代理和网络访问权限。
+- 如需代理，在宿主机安装 Docker、下载镜像前设置。进入容器后，在安装基础依赖前按需再次设置。以下为当前终端的示例，请替换代理地址和端口。如包管理器已配置专用代理，请核对该配置。
+
+    ~~~bash
+    export http_proxy='http://proxy.example.com:3128'
+    export https_proxy="$http_proxy"
+    ~~~
+
 
 ### 1. 安装Docker
 
@@ -65,21 +74,25 @@ docker images
 2) 创建容器。
 
     ```bash
-    CONTAINER_NAME=YourContainName
-    docker run -itd --name $CONTAINER_NAME --hostname $CONTAINER_NAME --privileged=true -p 0.0.0.0:30211:8081 openeuler-22.03-lts-sp4 /bin/bash
+    CONTAINER_NAME=omnistream-demo
+    docker run -itd --name "$CONTAINER_NAME" --hostname "$CONTAINER_NAME" --privileged=true -p 0.0.0.0:30211:8081 openeuler-22.03-lts-sp4 /bin/bash
     ```
 
     > ![](public_sys-resources/icon-notice.gif) **须知：**
     >
-    > `YourContainName`为示例容器名，根据实际情况进行替换。容器的8081端口映射到宿主机的30211端口，用于访问Flink Web UI。
+    > `omnistream-demo`为示例容器名，请使用不与已有容器重名的名称。请在同一宿主机终端执行创建和进入命令，另开终端时先设定相同的变量值。
+    >
+    > 特权模式（--privileged=true）赋予容器广泛的 Linux 能力及宿主机设备访问权限，会降低容器隔离性。请在隔离的试用环境执行本示例。
+    >
+    > 0.0.0.0:30211:8081 将容器内 Flink Web UI 的 TCP 8081 发布到宿主机全部 IPv4 接口的 30211。仅需在宿主机访问时可改用 127.0.0.1:30211:8081。Docker 28.0.0 之前的版本仍可能允许同一二层网络的其他主机访问此端口，请结合网络访问控制使用。
 
 3) 进入容器。
 
     ```bash
-    docker exec -it YourContainName /bin/bash --login
+    docker exec -it "$CONTAINER_NAME" /bin/bash --login
     ```
 
-以下操作均在容器内以root用户执行。
+以下操作均在容器内以 root 用户执行。先运行 cat /etc/os-release，确认容器系统为 openEuler 22.03 LTS SP4。
 
 ### 4. 安装基础依赖
 
@@ -89,9 +102,15 @@ docker images
 yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 ```
 
-如果所在环境需要通过代理访问网络，需要根据实际网络环境配置代理。
+执行以下命令确认各依赖均已安装。预期每项都显示已安装版本。如提示缺包，检查安装报错和软件源后重试。
 
-### 5. 安装JDK
+~~~bash
+rpm -q wget findutils unzip libXext libX11 libXrender libXtst libXi
+~~~
+
+### 5. 安装 JDK
+
+本示例使用 Linux ARM64（aarch64）版毕昇 JDK 17.0.18-b13。
 
 1) 安装命令如下。
 
@@ -100,6 +119,7 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
     cd /usr/local
     JDK_TAR="bisheng-jdk-17.0.18-b13-linux-aarch64.tar.gz"
     wget --no-check-certificate "https://mirrors.huaweicloud.com/kunpeng/archive/compiler/bisheng_jdk/${JDK_TAR}"
+    # 从归档的第一条路径取出顶层目录名，供后续建立软链接。
     JDK_DIR=$(tar -tf "${JDK_TAR}" | head -1 | cut -d/ -f1)
     tar -zxf "${JDK_TAR}"
     chown -R root:root "/usr/local/${JDK_DIR}"
@@ -107,7 +127,9 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
     rm -f "${JDK_TAR}"
     ```
 
-2) 配置JDK环境变量。
+2) 配置 JDK 环境变量。
+
+    C_INCLUDE_PATH 和 CPLUS_INCLUDE_PATH 用于编译时查找 C/C++ 头文件，LIBRARY_PATH 用于链接时查找库，LD_LIBRARY_PATH 用于运行时查找动态库。本文安装的是预编译包。
 
     ```bash
     echo 'export JAVA_HOME=/usr/local/java' >> /etc/profile
@@ -129,7 +151,9 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 
     ![JDK版本信息](figures/quick-start/jdk-version.png)
 
-### 6. 安装Flink
+### 6. 安装 Flink
+
+本文使用 Scala 2.12 发行包 flink-1.16.3-bin-scala_2.12.tgz。
 
 1) 安装命令如下。
 
@@ -138,6 +162,7 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
     cd /usr/local
     FLINK_TAR="flink-1.16.3-bin-scala_2.12.tgz"
     wget --no-check-certificate "https://mirrors.huaweicloud.com/apache/flink/flink-1.16.3/${FLINK_TAR}"
+    # 从归档的第一条路径取出顶层目录名，供后续建立软链接。
     FLINK_DIR=$(tar -tf "${FLINK_TAR}" | head -1 | cut -d/ -f1)
     tar -zxf "${FLINK_TAR}"
     chown -R root:root "/usr/local/${FLINK_DIR}"
@@ -177,25 +202,45 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 
 ### 7. 安装OmniStream和依赖库
 
-1) 从[OmniStream发布页面](https://gitcode.com/openeuler/OmniStream/releases)下载当前版本的以下软件包。
+1) 获取 OmniStream 1.3.0 主包和配套依赖包。两个包都从同一发布条目 tag_BoostKit_26.1.RC1.B030_001 获取，适用于本文的 ARM64 容器示例。
 
-    - BoostKit-omniruntime-omnistream-{version}.zip
-    - Dependency_library_OmniStream.zip
+    | 软件包 | 用途 | 解压目录 | 安装路径 |
+    | --- | --- | --- | --- |
+    | BoostKit-omniruntime-omnistream-1.3.0.zip | 必选，OmniStream 主包 | OmniStream_Default | /usr/local/OmniStream |
+    | Dependency_library_OmniStream.zip | 必选，运行依赖 | Dependency_library_Default | /opt/Dependency_library |
 
-    下载软件包（以OmniStream 1.3.0版本为例）。
+    在容器内创建并进入空的下载目录。
 
-    ```bash
+    ~~~bash
     mkdir -p /opt/omnistream-packages
     cd /opt/omnistream-packages
+    ~~~
+
+    选择一种方式获取两个包。手动下载时，从[发布页面](https://gitcode.com/openeuler/OmniStream/releases)选择上述标签，将文件复制到容器内的 /opt/omnistream-packages。也可以在该目录执行以下命令直接下载。
+
+    ~~~bash
     wget --no-check-certificate https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.1.RC1.B030_001/BoostKit-omniruntime-omnistream-1.3.0.zip
     wget --no-check-certificate https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.1.RC1.B030_001/Dependency_library_OmniStream.zip
+    ~~~
+
+    如发布条目提供对应文件的 SHA-256 值，按[安装指南](./installation_guide.md#section16501429204018)核验。随后测试 ZIP 是否可完整读取，两条测试命令均成功后再解压。
+
+    ~~~bash
+    unzip -t BoostKit-omniruntime-omnistream-1.3.0.zip
+    unzip -t Dependency_library_OmniStream.zip
     unzip BoostKit-omniruntime-omnistream-1.3.0.zip
     unzip Dependency_library_OmniStream.zip
-    ```
+    ~~~
+
+    > **须知**
+    >
+    > 后续复制会覆盖安装目录中的同名文件。权限设置会移除匹配文件和子目录的写权限。请在新建示例容器中操作。如果目标目录已有文件，请先备份，重装或升级请参见对应版本的安装指南。
+
 
 2) 安装依赖库。
 
     ```bash
+    # 按目录名查找解压结果，找到第一个匹配后停止。
     DEPENDENCY_DIR=$(find /opt/omnistream-packages -type d -name Dependency_library_Default -print -quit)
     test -n "${DEPENDENCY_DIR}"
     mkdir -p /opt/Dependency_library
@@ -216,6 +261,7 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 3) 安装OmniStream。
 
     ```bash
+    # 按目录名查找解压结果，找到第一个匹配后停止。
     OMNISTREAM_DIR=$(find /opt/omnistream-packages -type d -name OmniStream_Default -print -quit)
     test -n "${OMNISTREAM_DIR}"
     mkdir -p /usr/local/OmniStream
@@ -258,12 +304,13 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
     vi "$FLINK_HOME/bin/config.sh"
     ```
 
-    找到`constructFlinkClassPath`函数，在函数末尾注释原有的`echo`命令，并添加以下内容。
+    编辑前运行 find /usr/local/OmniStream -maxdepth 1 -type f -name 'flink-tnel-*.jar' -print，确认 Java 适配层 JAR 的实际路径。未找到或出现多个候选时，先检查对应发布包是否完整安装。libtnel.so 是 C++ 侧的动态库，随后通过 JVM 的本地库路径定位。
+
+    在 vi 中输入 /constructFlinkClassPath 并按 Enter，定位到函数定义。在闭合花括号前找到原有的 echo 行，并用以下两行替换。JAR 路径以实际安装结果为准。
 
     ```bash
-    # echo "$FLINK_CLASSPATH""$FLINK_DIST"
-    PATCH=/usr/local/OmniStream/flink-tnel-0.1-SNAPSHOT.jar
-    echo $PATCH:"$FLINK_CLASSPATH""$FLINK_DIST"
+    OMNISTREAM_JAR=/usr/local/OmniStream/flink-tnel-0.1-SNAPSHOT.jar
+    echo "$OMNISTREAM_JAR:$FLINK_CLASSPATH$FLINK_DIST"
     ```
 
     按`Esc`键，输入`:wq`，按`Enter`键保存并退出。
@@ -278,6 +325,8 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
     vi "$FLINK_HOME/conf/flink-conf.yaml"
     ```
 
+    env.java.opts 为 Flink 进程提供 JVM 启动参数。-Djava.library.path 指定本地库搜索目录。--add-opens 允许对指定包进行深度反射，--add-exports 允许访问指定包的公开类型。ALL-UNNAMED 表示所有未命名模块，例如类路径上的应用代码。
+
     在文件末尾添加以下配置。
 
     ```yaml
@@ -288,13 +337,15 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 
     > ![](public_sys-resources/icon-notice.gif) **须知：**
     >
-    > 该配置必须位于同一行中，不能将参数拆分为多行。
+    > 请按示例整行粘贴。直接换行可能导致 Flink 无法解析后续内容，或未将完整参数传给 JVM。
 
     修改后的配置示意如图。
 
     ![Flink JVM参数配置](figures/quick-start/flink-jvm-options.png)
 
-### 9. 安装Nexmark
+### 9. 安装 Nexmark
+
+Nexmark 是一组流处理基准查询。本文使用其 Flink 版本 v0.2.0 中的 Q0 验证 OmniStream 是否生效，查询清单见 [Nexmark 项目](https://github.com/nexmark/nexmark/tree/v0.2.0)。
 
 1) 执行以下命令安装。
 
@@ -314,6 +365,8 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
     vi /usr/local/nexmark/bin/config.sh
     ```
 
+    JAVA_TOOL_OPTIONS 由 JVM 启动时读取，对继承该变量的 JVM 生效，例如通过 Nexmark 脚本启动的查询客户端。Flink 配置项 env.java.opts 用于 Flink 启动脚本所启动的 JVM。两处参数均包含本地库路径和 Java 模块访问设置。若所需的模块开放参数未生效，可能出现 InaccessibleObjectException。
+
     在文件末尾添加以下配置。
 
     ```bash
@@ -324,15 +377,17 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 
     > ![](public_sys-resources/icon-notice.gif) **须知：**
     >
-    > 该配置必须位于同一行中，不能将参数拆分为多行。
+    > 请按示例整行粘贴。拆行时若破坏 Shell 赋值或引号，JVM 可能收不到完整参数，运行查询时可能出现反射访问异常。
 
     修改后的配置示意如图。
 
     ![Nexmark JVM参数配置](figures/quick-start/nexmark-jvm-options.png)
 
-## 快速开始
+## 快速开始使用 OmniStream
 
-启动Flink并初始化Nexmark，执行Q0用例验证OmniStream是否生效。
+在同一容器中完成[快速安装 OmniStream](#快速安装-omnistream)，确认 JDK、Flink、OmniStream 和 Nexmark 均已安装，Flink 类路径、flink-conf.yaml 及 Nexmark 配置脚本均已配置。启动步骤会加载 /etc/profile 中的环境变量。
+
+本示例启动 Flink 和 Nexmark，运行 Q0，再检查作业结果和 Native 日志。
 
 ### 1. 启动Flink
 
@@ -377,9 +432,11 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 
     > ![](public_sys-resources/icon-note.gif) **说明：**
     >
-    > 输出中包含`CpuMetricSender`，表示Nexmark初始化成功。
+    > 输出中包含`CpuMetricSender`，表示 Nexmark 的指标采集进程已启动。如果首次未看到该进程，先检查初始化命令是否报错，稍后重试 jps。若仍未出现，检查 Flink 进程和 Nexmark 日志，修复报错后重新初始化。
 
-### 3. 执行Nexmark的Q0用例
+### 3. 执行 Nexmark 的 Q0 用例
+
+Q0 是 Nexmark v0.2.0 的直通查询。它读取竞价事件（bid），把字段直接写入丢弃结果的 blackhole sink。命令中的 q0 指定该查询编号。其他查询可参见[上游查询目录](https://github.com/nexmark/nexmark/tree/v0.2.0/nexmark-flink/src/main/resources/queries)，实际适用范围以 OmniStream 对应版本的支持说明为准。
 
 输入以下命令。
 
@@ -387,7 +444,7 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 bash /usr/local/nexmark/bin/run_query.sh q0
 ```
 
-执行结果如图。
+终端先显示 `Benchmark Queries: [q0]`。运行结束后，应在 `Nexmark Results` 表中看到 `q0` 行。可查看事件数（`Events Num`）、耗时（`Time(s)`）和单位 CPU 核吞吐（`Throughput/Cores`），并在 Flink Web UI 检查作业有无失败。Q0 使用 blackhole sink，因此不会输出业务数据行。确认是否进入 OmniStream Native（C++）侧执行时，请继续检查下一步的日志。
 
 ![Nexmark Q0执行结果](figures/quick-start/nexmark-q0-result.png)
 
@@ -405,33 +462,27 @@ grep "welcome to native" "$FLINK_HOME"/log/*
 
 > ![](public_sys-resources/icon-note.gif) **说明：**
 >
-> 日志中出现`OmniTask::DoRunInvoke welcome to native`，表示OmniStream已经成功启用。
+> 日志中出现`OmniTask::DoRunInvoke welcome to native`，表示该日志对应的任务已进入 OmniStream Native（C++）侧执行。请核对日志时间，确认记录来自本次 Q0 验证，并结合上一步的作业结果判断本次验证是否通过。
 
-## 常见问题
+## OmniStream 常见问题
 
 安装和验证过程中可能遇到以下问题。
 
-### 问题
+### Q1：Flink 启动后未找到对应的 Flink 进程
 
-Flink启动后没有对应的Java进程
-
-### 回答
+**回答 Answer**
 
 执行`ldd /usr/local/OmniStream/libtnel.so | grep "not found"`检查动态库依赖，安装缺失依赖。
 
-### 问题
+### Q2：Flink 日志提示无法解析配置
 
-Flink日志提示无法解析配置
-
-### 回答
+**回答 Answer**
 
 `flink-conf.yaml`采用`key: value`格式。`env.java.opts`及其全部参数必须位于同一个物理行中，不能将`--add-opens`或`--add-exports`参数拆分为多行。
 
-### 问题
+### Q3：执行 Q0 时提示`{"jobs":[]}`
 
-执行Q0时提示`{"jobs":[]}`
-
-### 回答
+**回答 Answer**
 
 执行`grep -nE "ERROR|Exception|Caused by" /usr/local/nexmark/log/nexmark-flink.log`查看日志。如果日志包含`InaccessibleObjectException`，检查`/usr/local/nexmark/bin/config.sh`中是否已经配置`JAVA_TOOL_OPTIONS`。
 
@@ -439,17 +490,17 @@ Flink日志提示无法解析配置
 
 更多功能及详细操作，请参见以下指南。
 
-- [编译指南](./compile_guide.md)
-- [安装指南](./installation_guide.md)
-- [用户指南](./user_guide.md)
-- [常见问题](./faq.md)
+- [编译指南](./compile_guide.md)说明如何准备编译环境并从源码构建 OmniStream。
+- [安装指南](./installation_guide.md)说明完整部署所需的环境、软件包和安装流程。
+- [用户指南](./user_guide.md)说明 SQL 算子支持范围、配置和使用限制。
+- [常见问题](./faq.md)提供更多安装和运行问题的排查方法。
 
 ## 免责声明
 
-此代码仓计划参与Flink软件开源，仅作Flink功能扩展/Flink性能提升，编码风格遵照原生开源软件，继承原生开源软件安全设计，不破坏原生开源软件设计及编码风格和方式，软件的任何漏洞与安全问题，均由相应的上游社区根据其漏洞和安全响应机制解决。请密切关注上游社区发布的通知和版本更新。鲲鹏计算社区对软件的漏洞及安全问题不承担任何责任。
+此代码仓计划参与Flink软件开源，仅作Flink功能扩展/Flink性能提升，编码风格遵照原生开源软件，继承原生开源软件安全设计，不破坏原生开源软件设计及编码风格和方式，软件的任何漏洞与安全问题，均由相应的上游社区根据其漏洞和安全响应机制解决。请密切关注上游社区发布的通知和版本更新。参见 [Apache Flink 安全信息](https://flink.apache.org/what-is-flink/security/)及[鲲鹏社区 OmniStream 资料](https://www.hikunpeng.com/document/detail/zh/omniruntime/omnistream/README.md)。鲲鹏计算社区对软件的漏洞及安全问题不承担任何责任。
 
 ## 修订记录
 
 | 文档版本 | 发布日期 | 修改说明 |
 | --- | --- | --- |
-| 01 | 2026-09-30 | 第一次正式发布。 |
+| 01 | 2026-09-30 | 首次发布快速入门，介绍 OmniStream，并提供安装、Nexmark Q0 验证及进阶文档入口。 |
