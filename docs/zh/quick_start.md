@@ -1,5 +1,7 @@
 # 快速入门
 
+本文以ARM架构的openEuler 22.03 LTS SP4操作系统为例，介绍OmniStream的安装和基本使用方法。
+
 ## OmniStream 介绍
 
 OmniStream 是鲲鹏 BoostKit 大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0000002517961778) 中面向 Flink 的加速特性。Native 化指由 C/C++ 实现并执行 Flink SQL 和 DataStream 中受支持的算子。Java 适配层转换执行计划，C++ 核心运行算子链，可用于含聚合或关联的流式分析作业。支持范围取决于算子、数据类型和状态后端，实际收益以作业对比测试为准。本文演示单容器安装和验证，详见[架构图](../../README.md#architecture-of-omnistream-flink-sql-native)及[约束与限制](../../README.md#约束与限制)。
