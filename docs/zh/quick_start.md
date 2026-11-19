@@ -8,7 +8,7 @@ OmniStream 是鲲鹏 BoostKit 大数据 [OmniRuntime](../../README.md#ZH-CN_TOPI
 
 ### 安装前准备
 
-本文使用 ARM64（aarch64）、openEuler 22.03 LTS SP4 容器镜像、毕昇 JDK（Java Development Kit，Java 开发工具包）17.0.18-b13，以及 Flink 1.16.3 的 Scala 2.12 发行包。其他部署环境参见[安装指南](./installation_guide.md#操作系统和软件要求)。
+本文使用 ARM64（aarch64）、openEuler 22.03 LTS SP4 容器镜像、毕昇 JDK（Java Development Kit，Java 开发工具包）17.0.18-b13，以及 Flink 1.16.3 的 Scala 2.12 发行包。其他部署环境参见《[安装指南](./installation_guide.md#操作系统和软件要求)》。
 
 - 在宿主机执行 uname -m，应返回 aarch64。架构不符时，请更换与本文镜像匹配的环境。使用 df -h 检查下载目录和 Docker 存储目录所在文件系统的可用空间，使用 free -h 查看可用内存。空间不足时清理或扩容后再试。
 - 安装 Docker、启动服务需使用 root 或具备相应 sudo 权限的账号。id -u 返回 0 表示当前为 root。Docker 命令需要访问 Docker 服务的权限。若提示权限不足，请按报错命令检查对应权限。
@@ -222,7 +222,7 @@ rpm -q wget findutils unzip libXext libX11 libXrender libXtst libXi
     wget --no-check-certificate https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.1.RC1.B030_001/Dependency_library_OmniStream.zip
     ~~~
 
-    如发布条目提供对应文件的 SHA-256 值，按[安装指南](./installation_guide.md#section16501429204018)核验。随后测试 ZIP 是否可完整读取，两条测试命令均成功后再解压。
+    如发布条目提供对应文件的 SHA-256 值，按《[安装指南](./installation_guide.md#section16501429204018)》核验。随后测试 ZIP 是否可完整读取，两条测试命令均成功后再解压。
 
     ~~~bash
     unzip -t BoostKit-omniruntime-omnistream-1.3.0.zip
@@ -231,7 +231,7 @@ rpm -q wget findutils unzip libXext libX11 libXrender libXtst libXi
     unzip Dependency_library_OmniStream.zip
     ~~~
 
-    > **须知**
+   > ![](public_sys-resources/icon-notice.gif) **须知：**
     >
     > 后续复制会覆盖安装目录中的同名文件。权限设置会移除匹配文件和子目录的写权限。请在新建示例容器中操作。如果目标目录已有文件，请先备份，重装或升级请参见对应版本的安装指南。
 
@@ -488,10 +488,10 @@ grep "welcome to native" "$FLINK_HOME"/log/*
 
 更多功能及详细操作，请参见以下指南。
 
-- [编译指南](./compile_guide.md)说明如何准备编译环境并从源码构建 OmniStream。
-- [安装指南](./installation_guide.md)说明完整部署所需的环境、软件包和安装流程。
-- [用户指南](./user_guide.md)说明 SQL 算子支持范围、配置和使用限制。
-- [常见问题](./faq.md)提供更多安装和运行问题的排查方法。
+- 《[编译指南](./compile_guide.md)》说明如何准备编译环境并从源码构建 OmniStream。
+- 《[安装指南](./installation_guide.md)》说明完整部署所需的环境、软件包和安装流程。
+- 《[用户指南](./user_guide.md)》说明 SQL 算子支持范围、配置和使用限制。
+- 《[常见问题](./faq.md)》提供更多安装和运行问题的排查方法。
 
 ## 免责声明
 
@@ -501,4 +501,4 @@ grep "welcome to native" "$FLINK_HOME"/log/*
 
 | 文档版本 | 发布日期 | 修改说明 |
 | --- | --- | --- |
-| 01 | 2026-09-30 | 首次发布快速入门，介绍 OmniStream，并提供安装、Nexmark Q0 验证及进阶文档入口。 |
+| 01 | 2026-09-30 | 第一次正式发布。 |
