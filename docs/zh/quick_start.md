@@ -20,7 +20,6 @@ OmniStream 是鲲鹏 BoostKit 大数据 [OmniRuntime](../../README.md#ZH-CN_TOPI
     export https_proxy="$http_proxy"
     ~~~
 
-
 ### 1. 安装Docker
 
 执行以下命令安装。
@@ -235,7 +234,6 @@ rpm -q wget findutils unzip libXext libX11 libXrender libXtst libXi
     > **须知**
     >
     > 后续复制会覆盖安装目录中的同名文件。权限设置会移除匹配文件和子目录的写权限。请在新建示例容器中操作。如果目标目录已有文件，请先备份，重装或升级请参见对应版本的安装指南。
-
 
 2) 安装依赖库。
 
