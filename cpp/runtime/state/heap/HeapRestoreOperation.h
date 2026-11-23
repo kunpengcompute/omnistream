@@ -428,6 +428,18 @@ private:
                 table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), vecVal);
                 delete static_cast<K*>(rawKey);
                 delete static_cast<VoidNamespace*>(rawNs);
+            } else if (dataId == BackendDataType::ROW_BK && nsBackendId == BackendDataType::VOID_NAMESPACE_BK) {
+                auto* rows = new std::vector<RowData*>();
+                while (valInput.Available() > 0) {
+                    auto* row = static_cast<RowData*>(elemSer->deserialize(valInput));
+                    rows->push_back(row->copy());
+                    if (valInput.Available() > 0) valInput.readByte();
+                }
+                auto* table =
+                    reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<RowData*>*>*>(stateTablePtr);
+                table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), rows);
+                delete static_cast<K*>(rawKey);
+                delete static_cast<VoidNamespace*>(rawNs);
             } else {
                 ERROR_RELEASE("HeapRestoreOperation: unsupported LIST restore type " << dataId);
                 delete static_cast<K*>(rawKey);
@@ -531,6 +543,20 @@ private:
                 auto* table = reinterpret_cast<
                     CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<TimeWindow, TimeWindow>*>*>(stateTablePtr);
                 table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
+            } else if (mapKeyId == BackendDataType::BIGINT_BK && mapValId == BackendDataType::ROW_LIST_BK) {
+                auto* table = reinterpret_cast<
+                    CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, std::vector<RowData*>*>*>*>(
+                    stateTablePtr);
+                // Heap snapshots write one entry per map key, like RocksDB.
+                const bool isNull = valInput.readBoolean();
+                std::unique_ptr<int64_t> key(static_cast<int64_t*>(mapKeySer->deserialize(keyInput)));
+                auto* rows = isNull ? nullptr : static_cast<std::vector<RowData*>*>(mapValSer->deserialize(valInput));
+                auto* map = table->get(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs));
+                if (map == nullptr) {
+                    map = new emhash7::HashMap<int64_t, std::vector<RowData*>*>();
+                    table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
+                }
+                (*map)[*key] = rows;
             } else if (mapKeyId == BackendDataType::ROW_BK && mapValId == BackendDataType::ROW_LIST_BK) {
                 auto* map = deserializeEmhashMap<RowData*, std::vector<RowData*>*>(mapKeySer, mapValSer, valInput);
                 if (nsBackendId == BackendDataType::BIGINT_BK) {

@@ -268,6 +268,14 @@ private:
                         preparedData.stateIterators.push_back(
                             std::make_unique<HeapSingleStateIterator<K, VoidNamespace, std::vector<int64_t>*>>(
                                 table, kvStateId, preparedData.keyGroupPrefixBytes));
+                    } else if (dataId == BackendDataType::ROW_BK && nsBackendId == BackendDataType::VOID_NAMESPACE_BK) {
+                        auto* table =
+                            reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<RowData*>*>*>(
+                                stateTablePtr);
+                        preparedData.metaInfoSnapshots.push_back(table->getMetaInfo()->snapshot());
+                        preparedData.stateIterators.push_back(
+                            std::make_unique<HeapSingleStateIterator<K, VoidNamespace, std::vector<RowData*>*>>(
+                                table, kvStateId, preparedData.keyGroupPrefixBytes));
                     } else {
                         INFO_RELEASE(
                             "Error:HeapSnapshotResourceFactory: unsupported LIST type "
@@ -354,6 +362,13 @@ private:
                                 table, kvStateId, preparedData.keyGroupPrefixBytes));
                     } else if (keyId == BackendDataType::TIME_WINDOW_BK && valueId == BackendDataType::TIME_WINDOW_BK) {
                         using S = emhash7::HashMap<TimeWindow, TimeWindow>*;
+                        auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, S>*>(stateTablePtr);
+                        preparedData.metaInfoSnapshots.push_back(table->getMetaInfo()->snapshot());
+                        preparedData.stateIterators.push_back(
+                            std::make_unique<HeapSingleStateIterator<K, VoidNamespace, S>>(
+                                table, kvStateId, preparedData.keyGroupPrefixBytes));
+                    } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_LIST_BK) {
+                        using S = emhash7::HashMap<int64_t, std::vector<RowData*>*>*;
                         auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, S>*>(stateTablePtr);
                         preparedData.metaInfoSnapshots.push_back(table->getMetaInfo()->snapshot());
                         preparedData.stateIterators.push_back(

@@ -161,6 +161,10 @@ public:
                     auto stateTable = reinterpret_cast<
                         CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, RowData*>*>*>(stateTablePtr);
                     delete stateTable;
+                } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_LIST_BK) {
+                    delete reinterpret_cast<
+                        CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, std::vector<RowData*>*>*>*>(
+                        stateTablePtr);
                 } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
                     if (nsId == BackendDataType::BIGINT_BK) {
                         // Window rank "window_rank": MapState<RowData, List<RowData>>
@@ -555,6 +559,9 @@ uintptr_t HeapKeyedStateBackend<K>::createOrUpdateInternalState(
                     namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::TIME_WINDOW_BK && valueId == BackendDataType::TIME_WINDOW_BK) {
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, TimeWindow, TimeWindow>(
+                namespaceSerializer, stateDesc);
+        } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_LIST_BK) {
+            return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, std::vector<RowData*>*>(
                 namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, std::vector<RowData*>*>(

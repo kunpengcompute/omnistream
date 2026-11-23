@@ -707,6 +707,18 @@ void HeapKeyedStateBackendBuilder<K>::restoreEntryToHeap(
             table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), vecVal);
             delete static_cast<K*>(rawKey);
             delete static_cast<VoidNamespace*>(rawNs);
+        } else if (dataId == BackendDataType::ROW_BK && nsBackendId == BackendDataType::VOID_NAMESPACE_BK) {
+            auto* rows = new std::vector<RowData*>();
+            while (valInput.Available() > 0) {
+                auto* row = static_cast<RowData*>(elemSer->deserialize(valInput));
+                rows->push_back(row->copy());
+                if (valInput.Available() > 0) valInput.readByte();
+            }
+            auto* table =
+                reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<RowData*>*>*>(stateTablePtr);
+            table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), rows);
+            delete static_cast<K*>(rawKey);
+            delete static_cast<VoidNamespace*>(rawNs);
         } else {
             INFO_RELEASE("Error:HeapKeyedStateBackendBuilder: unsupported LIST restore type " << dataId);
             delete static_cast<K*>(rawKey);
@@ -777,6 +789,9 @@ void HeapKeyedStateBackendBuilder<K>::restoreEntryToHeap(
                 backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
         } else if (mapKeyId == BackendDataType::TIME_WINDOW_BK && mapValId == BackendDataType::TIME_WINDOW_BK) {
             addMapEntryToStateTable<TimeWindow, TimeWindow>(
+                backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
+        } else if (mapKeyId == BackendDataType::BIGINT_BK && mapValId == BackendDataType::ROW_LIST_BK) {
+            addMapEntryToStateTable<int64_t, std::vector<RowData*>*>(
                 backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
         } else if (mapKeyId == BackendDataType::ROW_BK && mapValId == BackendDataType::ROW_LIST_BK) {
             addMapEntryToStateTable<RowData*, std::vector<RowData*>*>(

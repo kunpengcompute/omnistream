@@ -65,6 +65,8 @@ public:
         std::shared_ptr<OmniTaskBridge> omniTaskBridge_,
         std::shared_ptr<OperatorID> operatorId,
         int alternativeIdx)
+        // AbstractKeyedStateBackend owns the serializer after build(). Restore
+        // operations and this builder only borrow it.
         : keySerializer(keySerializer_, [](TypeSerializer*) {}),
           operatorIdentifier(operatorIdentifier_),
           instanceBasePath(instanceBasePath_),
