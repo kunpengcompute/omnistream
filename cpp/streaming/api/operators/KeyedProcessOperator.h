@@ -182,12 +182,16 @@ public:
     }
 
 private:
-    TimestampedCollector* collector;
-    ContextImpl<K, IN, OUT>* context;
+    // All raw-pointer members must be null-initialized: they are assigned in
+    // open(), and the out-of-line destructor (which deletes them) must
+    // tolerate operators that were constructed but never opened — e.g. the
+    // KeyedProcessOperatorTest.Constructor path. delete on nullptr is a no-op.
+    TimestampedCollector* collector = nullptr;
+    ContextImpl<K, IN, OUT>* context = nullptr;
     OnTimerContextImpl<K, IN, OUT>* onTimerContext = nullptr;
     InternalTimerServiceImpl<K, VoidNamespace>* userTimerService = nullptr;
     std::vector<int32_t> keyedIndex;
-    BinaryRowData* reUseKeyRow;
+    BinaryRowData* reUseKeyRow = nullptr;
 };
 
 template <typename K, typename IN, typename OUT>
