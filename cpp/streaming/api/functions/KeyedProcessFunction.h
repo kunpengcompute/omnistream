@@ -13,6 +13,7 @@
 
 #include "functions/AbstractRichFunction.h"
 #include "streaming/api/operators/TimestampedCollector.h"
+#include "streaming/api/TimeDomain.h"
 #include "table/data/JoinedRowData.h"
 #include "table/data/vectorbatch/VectorBatch.h"
 #include "api/common/state/ValueState.h"
@@ -34,11 +35,22 @@ public:
     public:
         virtual ~OnTimerContext() = default;
         virtual K getCurrentKey() const override = 0;
+        // Java: OnTimerContext.timeDomain(). Default INVALID for
+        // implementations that do not care.
+        virtual TimeDomain timeDomain() const
+        {
+            return TimeDomain::INVALID;
+        }
     };
     // virtual void open(OpenContext* openContext) = 0;
 
     virtual void processElement(IN input, Context* ctx, TimestampedCollector* out) = 0;
     virtual void processBatch(omnistream::VectorBatch* inputBatch, Context& ctx, TimestampedCollector& out) = 0;
+    // Java: onTimer(long timestamp, OnTimerContext ctx, Collector<OUT> out).
+    // Default no-op: timer-driven subclasses (bounded RANGE OVER, RowTime
+    // OVER) override it; element-driven ones (GroupAgg, TopN, unbounded
+    // OVER) never see a timer fire and stay untouched.
+    virtual void onTimer(long timestamp, OnTimerContext* ctx, TimestampedCollector* out) {}
     virtual JoinedRowData* getResultRow() = 0;
 
     ~KeyedProcessFunction() = default;
