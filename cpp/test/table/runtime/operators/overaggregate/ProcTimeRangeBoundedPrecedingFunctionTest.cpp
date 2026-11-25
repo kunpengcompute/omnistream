@@ -404,9 +404,12 @@ std::string rangeBoundedDoubleOverDescription(
 
 // Note: custom AGG delimiters — the default R"(...)" would terminate early
 // because the JSON payload itself contains the )" sequence ("SUM($1)","...").
+// MAX/MIN stay in the operator whitelist but the bounded-window retract
+// semantics of Java MaxWithRetractAggFunction are NOT implemented
+// (MinMaxFunction::retract is a no-op) and MinMax-retract coverage has no
+// development plan, so there is deliberately no test here (2025-11 call).
 const char* SUM_PRICE = R"AGG({"argIndexes":[1],"name":"SUM($1)","filterArg":-1})AGG";
 const char* COUNT_STAR = R"AGG({"argIndexes":[],"name":"COUNT(*)","filterArg":-1})AGG";
-const char* MAX_PRICE = R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG";
 const char* SUM_BIDDER = R"AGG({"argIndexes":[0],"name":"SUM($0)","filterArg":-1})AGG";
 
 } // namespace
@@ -672,40 +675,6 @@ TEST(ProcTimeRangeBoundedPrecedingFunctionTest, RetractInputStillAccumulates)
         EXPECT_EQ(h.longAt(0, 1, i), price[i]);
         EXPECT_EQ(h.longAt(0, 2, i), 60);
         EXPECT_EQ(h.rowKindAt(0, i), RowKind::INSERT);
-    }
-}
-
-// MAX with a time-sliding window: the peak (50) leaves the window when the
-// fire at 11101 evicts bucket 10000, and the visible maximum falls back to
-// the remaining rows. The expectation {50,50,20,20} is the byte-identical
-// target: Java bounded OVER evaluates MAX through MaxWithRetractAggFunction
-// (Flink 1.16.3), which keeps a MapView<value, count> multiset and rescans
-// it for the second-biggest value when the current max is evicted.
-//
-// KNOWN GAP: OmniStream's MinMaxFunction::retract is an empty no-op, so
-// until it gains the WithRetract accumulator semantics this test would
-// observe {50,50,50,50}. Skipped rather than asserting the wrong behaviour;
-// un-skip (and keep this expectation) once MinMaxFunction::retract is
-// implemented.
-TEST(ProcTimeRangeBoundedPrecedingFunctionTest, MaxRevertsAfterPeakSlidesOut)
-{
-    GTEST_SKIP() << "MinMaxFunction::retract is a no-op: bounded MAX/MIN cannot "
-                    "match MaxWithRetractAggFunction semantics yet";
-
-    RangeBoundedOverTestHarness h(rangeBoundedOverDescription({0}, 1000, MAX_PRICE), "HashMapStateBackend", 2);
-    h.feedAt(10000, {7, 50});
-    h.fire(10001);
-    h.feedAt(10500, {7, 10});
-    h.fire(10501);
-    h.feedAt(11100, {7, 20});
-    h.fire(11101);
-    h.feedAt(12000, {7, 5});
-    h.fire(12001);
-
-    ASSERT_EQ(h.batchCount(), 4);
-    const int64_t expected[] = {50, 50, 20, 20};
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_EQ(h.longAt(i, 2, 0), expected[i]);
     }
 }
 
