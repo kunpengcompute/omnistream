@@ -190,6 +190,14 @@ private:
 
     // ---- runtime state ----
     int backend = 0; // 0: heap/memory, 1: bss, 2: rocksdb
+    // accState value ownership (2026-11-25 review): RocksDB with the falcon
+    // state cache DISABLED (stateCache sizeLimit == 0, the default) hands out
+    // caller-owned copies from value() and update() only serialises them --
+    // the caller frees after the final write-back. Heap and falcon-ENABLED
+    // RocksDB own the object themselves (backend store / stateCache->put), so
+    // it must NOT be freed there. GroupTableAggregateFunction::
+    // stateValueCallerOwned_ precedent; gates the accumulator delete in onTimer.
+    bool stateValueCallerOwned_ = false;
     ValueState<RowData*>* accState = nullptr;
     MapState<RowData*, std::vector<RowData*>*>* inputState = nullptr;
     ValueState<int64_t>* cleanupTsState = nullptr;

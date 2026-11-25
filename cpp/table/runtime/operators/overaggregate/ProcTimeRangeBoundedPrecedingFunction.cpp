@@ -19,13 +19,18 @@
 #include "core/typeutils/LongSerializer.h"
 #include "table/typeutils/BinaryRowDataListSerializer.h"
 #include "table/typeutils/RowDataSerializer.h"
+#include "table/data/binary/StringUtf8Utils.h"
 
 namespace {
 
 const char* const PROCESS_FUNCTION_NAME = "ProcTimeRangeBoundedPrecedingFunction";
 
 // Same shape as ProcTimeUnboundedPrecedingFunction: restricted to the v1
-// over-aggregate whitelist SUM / SUM0 / COUNT / MAX / MIN.
+// over-aggregate whitelist SUM / SUM0 / COUNT. MAX / MIN are parsed but
+// rejected in initAggFunctions: MinMaxFunction::retract is a no-op and this
+// bounded window retracts evicted buckets, so they would silently compute
+// stale max/min after eviction (2026-11-25 review; no MinMax-retract
+// development plan).
 std::string extractAggName(const std::string& input)
 {
     std::regex aggRegex(R"((MAX|COUNT|SUM|MIN))", std::regex_constants::icase);
@@ -206,10 +211,18 @@ void ProcTimeRangeBoundedPrecedingFunction::initAggFunctions(int& accStartingInd
         AggsHandleFunction* function = nullptr;
         if (meta.aggType == "COUNT") {
             function = new CountFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
-        } else if (meta.aggType == "MAX") {
-            function = new MinMaxFunction(meta.aggIndex, meta.aggDataType, -1, -1, MAX_FUNC, meta.filterIndex);
-        } else if (meta.aggType == "MIN") {
-            function = new MinMaxFunction(meta.aggIndex, meta.aggDataType, -1, -1, MIN_FUNC, meta.filterIndex);
+        } else if (meta.aggType == "MAX" || meta.aggType == "MIN") {
+            // 2026-11-25 review: MinMaxFunction::retract is a no-op, but this
+            // bounded window retracts evicted buckets -- the accumulator would
+            // silently keep a stale max/min after eviction. MaxWithRetract/
+            // MinWithRetract semantics have no development plan (2025-11
+            // decision), so the bounded variant rejects MAX/MIN loudly and the
+            // planner / ValidateOverAggOPStrategy whitelists keep such queries
+            // on the Java path. ProcTimeUnboundedPrecedingFunction KEEPS them:
+            // it never retracts.
+            throw std::runtime_error(
+                "ProcTimeRangeBoundedPrecedingFunction: MAX/MIN are not supported on the bounded RANGE window "
+                "(MinMaxFunction::retract is unimplemented; the query should stay on the Java path)");
         } else if (meta.aggType == "SUM") {
             function = new SumFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
         } else {
@@ -274,8 +287,14 @@ void ProcTimeRangeBoundedPrecedingFunction::open(const Configuration& parameters
         this->backend = 1;
     } else
 #endif
-    if (dynamic_cast<RocksdbValueState<RowData*, VoidNamespace, RowData*>*>(accState)) {
+    if (auto* rocksdbState = dynamic_cast<RocksdbValueState<RowData*, VoidNamespace, RowData*>*>(accState)) {
         this->backend = 2;
+        // falcon state cache disabled (sizeLimit == 0, the default): value()
+        // returns caller-owned copies and update() only serialises them. With
+        // the cache enabled value()/update() route through stateCache->get/put
+        // and the cache owns the object -- freeing it after update() would
+        // double-free. See the stateValueCallerOwned_ comment in the header.
+        stateValueCallerOwned_ = rocksdbState->stateCache == nullptr || rocksdbState->stateCache->getSizeLimit() == 0;
     }
 
     int accStartingIndex = 0;
@@ -537,12 +556,15 @@ void ProcTimeRangeBoundedPrecedingFunction::onTimer(
     }
 
     // 9. write the accumulators back for future incremental computation.
-    //    RocksDB: value() handed out a fresh deserialised copy and update()
-    //    only serialises it back — free our copy afterwards (GroupAggFunction
-    //    precedent). Heap: value() returned the backend-owned stored row and
-    //    update() stores the same pointer back in place — keep it alive.
+    //    Ownership (2026-11-25 review): free our copy ONLY when we own it.
+    //    RocksDB + falcon cache disabled: value() handed out a fresh
+    //    deserialised copy and update() only serialises it back -- free ours.
+    //    Heap: value() returned the backend-owned stored row -- keep alive.
+    //    RocksDB + falcon cache ENABLED: value()/update() route through
+    //    stateCache->get/put and the CACHE owns the object -- deleting here
+    //    would double-free it (stateValueCallerOwned_ detection in open()).
     accState->update(accumulators);
-    if (backend == 2) {
+    if (stateValueCallerOwned_) {
         delete accumulators;
     }
 
@@ -619,8 +641,19 @@ RowData* ProcTimeRangeBoundedPrecedingFunction::materialiseRow(omnistream::Vecto
                 omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
                 batch->Get(i))
                               ->GetValue(rowId);
-            auto u32Str = std::make_unique<std::u32string>(str.begin(), str.end());
-            row->setString(i, new BinaryStringData(u32Str.get()));
+            // The bytes are UTF-8. Widening them BYTE-WISE into a u32string
+            // (the previous std::u32string(it, it) construction) turns a
+            // multi-byte sequence into one code point per byte: 0xC3 0xA9
+            // ("é") becomes U+00C3 U+00A9 and re-encodes to 4 mojibake bytes
+            // on the output side (BinaryStringData::materialize runs the
+            // proper encodeUTF8). decodeUTF8 walks real UTF-8 sequences and
+            // returns a heap u32string whose ownership BinaryStringData /
+            // LazyBinaryFormat takes over (a unique_ptr's .get() would leave
+            // the row holding a dangling string once the guard went out of
+            // scope).
+            std::u32string* u32Str = StringUtf8Utils::decodeUTF8(
+                reinterpret_cast<uint8_t*>(const_cast<char*>(str.data())), 0, static_cast<int>(str.size()));
+            row->setString(i, new BinaryStringData(u32Str));
         } else {
             delete row;
             throw std::runtime_error(

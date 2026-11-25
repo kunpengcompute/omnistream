@@ -280,6 +280,34 @@ public:
         static_cast<ProcessingTimeCallback*>(keyedOp->getUserTimerService())->OnProcessingTime(time);
     }
 
+    /**
+     * Advances the virtual clock, then feeds a whole columnar batch through
+     * the PRODUCTION vectorized entry (KeyedProcessOperator::processBatch):
+     * rows are not pre-keyed by the harness — the function extracts each
+     * row's key itself, keeps the key row alive for the timer registration
+     * (timer-key stability) and buffers the row into that key's bucket. The
+     * mock clock is frozen, so the whole batch shares one arrival millisecond
+     * and lands in one bucket per key. The function takes ownership of the
+     * batch (it deletes it before returning).
+     */
+    void feedBatchAt(int64_t time, const std::vector<std::vector<int64_t>>& rows)
+    {
+        mockClock->setCurrentTime(time);
+        int numRows = static_cast<int>(rows.size());
+        auto* batch = new omnistream::VectorBatch(numRows);
+        for (int col = 0; col < 2; ++col) {
+            auto* vector = new omniruntime::vec::Vector<int64_t>(numRows);
+            for (int i = 0; i < numRows; ++i) {
+                vector->SetValue(i, rows[i][col]);
+            }
+            batch->Append(vector);
+        }
+        for (int i = 0; i < numRows; ++i) {
+            batch->setRowKind(i, RowKind::INSERT);
+        }
+        keyedOp->processBatch(new StreamRecord(batch));
+    }
+
     int batchCount() const
     {
         return static_cast<int>(recordWriteOutput->capturedBatches.size());
@@ -404,10 +432,12 @@ std::string rangeBoundedDoubleOverDescription(
 
 // Note: custom AGG delimiters — the default R"(...)" would terminate early
 // because the JSON payload itself contains the )" sequence ("SUM($1)","...").
-// MAX/MIN stay in the operator whitelist but the bounded-window retract
-// semantics of Java MaxWithRetractAggFunction are NOT implemented
-// (MinMaxFunction::retract is a no-op) and MinMax-retract coverage has no
-// development plan, so there is deliberately no test here (2025-11 call).
+// 2025-11 decision (reaffirmed by the 2026-11-25 review): MinMax RETRACT has
+// no development plan — MaxWithRetract/MinWithRetract semantics stay
+// unwritten and untested. The operator therefore REJECTS MAX/MIN at
+// construction (MinMaxRejectedOnBoundedWindow pins the guard; the planner
+// and ValidateOverAggOPStrategy keep such queries on the Java path). No
+// MinMax-retract semantics tests exist here, by decision.
 const char* SUM_PRICE = R"AGG({"argIndexes":[1],"name":"SUM($1)","filterArg":-1})AGG";
 const char* COUNT_STAR = R"AGG({"argIndexes":[],"name":"COUNT(*)","filterArg":-1})AGG";
 const char* SUM_BIDDER = R"AGG({"argIndexes":[0],"name":"SUM($0)","filterArg":-1})AGG";
@@ -705,6 +735,66 @@ TEST(ProcTimeRangeBoundedPrecedingFunctionTest, ProcessFunctionMismatchThrows)
     const nlohmann::json full = nlohmann::json::parse(rangeBoundedOverDescription({0}, 1000, SUM_PRICE));
     nlohmann::json config = full["operators"][0]["description"];
     config["processFunction"] = "ProcTimeRowsBoundedPrecedingFunction";
+    EXPECT_THROW(
+        ProcTimeRangeBoundedPrecedingFunction func(0L, config), std::runtime_error);
+}
+
+// 2026-11-25 review: the production entry is the VECTORIZED processBatch
+// (processElement is the single-row unit-test convenience), yet no test
+// drove it. This trace feeds a 4-row multi-key batch through
+// KeyedProcessOperator::processBatch: the function extracts each row's key
+// itself (groupByKeySelector->getKey per row), hands the timer registration
+// a key row it keeps alive (timer-key stability — with the old reused/deleted
+// keys this exact shape corrupted the timer heap's dedup set), and buffers
+// every row into its key's bucket. All rows share one frozen arrival
+// millisecond, so each key gets one bucket: key1 {10,20}, key2 {5,15}.
+// The single fire drains both timers; same-timestamp heap order is an
+// implementation detail, so the two output batches are matched by key.
+// Each key's bucket emits both rows sharing the key's window sum:
+// (1,10,30)(1,20,30) and (2,5,20)(2,15,20).
+TEST(ProcTimeRangeBoundedPrecedingFunctionTest, ProcessBatchMultiKeyVectorizedEntry)
+{
+    RangeBoundedOverTestHarness h(rangeBoundedOverDescription({0}, 1000, SUM_PRICE), "HashMapStateBackend", 2);
+    h.feedBatchAt(10000, {{1, 10}, {2, 5}, {1, 20}, {2, 15}});
+    ASSERT_EQ(h.batchCount(), 0); // processBatch only buffers, the timer emits
+
+    h.fire(10001);
+    ASSERT_EQ(h.batchCount(), 2);
+    ASSERT_EQ(h.rowCount(0), 2);
+    ASSERT_EQ(h.rowCount(1), 2);
+    const int key0 = static_cast<int>(h.longAt(0, 0, 0));
+    const int key1 = static_cast<int>(h.longAt(1, 0, 0));
+    ASSERT_NE(key0, key1);
+    const int64_t sum0 = h.longAt(0, 2, 0);
+    const int64_t sum1 = h.longAt(1, 2, 0);
+    const int64_t price0a = h.longAt(0, 1, 0);
+    const int64_t price0b = h.longAt(0, 1, 1);
+    const int64_t price1a = h.longAt(1, 1, 0);
+    const int64_t price1b = h.longAt(1, 1, 1);
+    EXPECT_TRUE(
+        (key0 == 1 && sum0 == 30 && price0a == 10 && price0b == 20 && key1 == 2 && sum1 == 20 && price1a == 5 &&
+         price1b == 15) ||
+        (key0 == 2 && sum0 == 20 && price0a == 5 && price0b == 15 && key1 == 1 && sum1 == 30 && price1a == 10 &&
+         price1b == 20));
+    // one shared aggValue per bucket: both rows of a batch carry the same sum
+    EXPECT_EQ(h.longAt(0, 2, 0), h.longAt(0, 2, 1));
+    EXPECT_EQ(h.longAt(1, 2, 0), h.longAt(1, 2, 1));
+    EXPECT_EQ(h.rowKindAt(0, 0), RowKind::INSERT);
+    EXPECT_EQ(h.rowKindAt(1, 0), RowKind::INSERT);
+}
+
+// 2026-11-25 review: MinMaxFunction::retract is a no-op, so this bounded
+// window (which retracts evicted buckets) would silently keep a stale
+// max/min after eviction. MaxWithRetract/MinWithRetract semantics have no
+// development plan (2025-11 decision), so the operator rejects MAX/MIN at
+// construction — defense in depth below the planner / ValidateOverAggOPStrategy
+// gates that keep such queries on the Java path.
+// ProcTimeUnboundedPrecedingFunction keeps MAX/MIN: it never retracts.
+TEST(ProcTimeRangeBoundedPrecedingFunctionTest, MinMaxRejectedOnBoundedWindow)
+{
+    const char* maxCall = R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG";
+    const nlohmann::json full = nlohmann::json::parse(rangeBoundedOverDescription({0}, 1000, maxCall));
+    const nlohmann::json config = full["operators"][0]["description"];
     EXPECT_THROW(
         ProcTimeRangeBoundedPrecedingFunction func(0L, config), std::runtime_error);
 }

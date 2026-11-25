@@ -18,6 +18,7 @@
 #include "runtime/generated/function/MinMaxFunction.h"
 #include "runtime/generated/function/SumFunction.h"
 #include "table/runtime/generated/GeneratedAggsHandleFunctionMinMax.h"
+#include "table/data/binary/StringUtf8Utils.h"
 
 namespace {
 
@@ -187,6 +188,10 @@ void ProcTimeUnboundedPrecedingFunction::initAggFunctions(int& accStartingIndex,
         if (meta.aggType == "COUNT") {
             function = new CountFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
         } else if (meta.aggType == "MAX") {
+            // MAX/MIN are safe ONLY here (2026-11-25 review note): this
+            // unbounded window never retracts, so MinMaxFunction's no-op
+            // retract never runs. The bounded variants (Rows/Range) DO
+            // retract evicted inputs and therefore reject MAX/MIN.
             function = new MinMaxFunction(meta.aggIndex, meta.aggDataType, -1, -1, MAX_FUNC, meta.filterIndex);
         } else if (meta.aggType == "MIN") {
             function = new MinMaxFunction(meta.aggIndex, meta.aggDataType, -1, -1, MIN_FUNC, meta.filterIndex);
@@ -237,8 +242,14 @@ void ProcTimeUnboundedPrecedingFunction::open(const Configuration& parameters)
         this->backend = 1;
     } else
 #endif
-    if (dynamic_cast<RocksdbValueState<RowData*, VoidNamespace, RowData*>*>(accState)) {
+    if (auto* rocksdbState = dynamic_cast<RocksdbValueState<RowData*, VoidNamespace, RowData*>*>(accState)) {
         this->backend = 2;
+        // falcon state cache disabled (sizeLimit == 0, the default): value()
+        // returns caller-owned copies and update() only serialises them. With
+        // the cache enabled value()/update() route through stateCache->get/put
+        // and the cache owns the object -- freeing it after update() would
+        // double-free. See the stateValueCallerOwned_ comment in the header.
+        stateValueCallerOwned_ = rocksdbState->stateCache == nullptr || rocksdbState->stateCache->getSizeLimit() == 0;
     }
 
     int accStartingIndex = 0;
@@ -297,13 +308,14 @@ void ProcTimeUnboundedPrecedingFunction::processRowForKey(RowData* input, RowDat
     collectedAggValues.push_back(reuseAggValue->copy());
     collectedRowKinds.push_back(RowKind::INSERT);
 
-    // RocksDB: the accumulator row is a caller-owned copy - value() hands out
-    // a fresh deserialised row and update() only serialises it back (the
-    // contract GroupAggFunction follows: it deletes its pending accumulator
-    // copies after updateByBatch). Heap: value() returns the backend-owned
-    // stored row and update() stores the same pointer back in place, so the
-    // row must stay alive here.
-    if (backend == 2) {
+    // Accumulator ownership (2026-11-25 review): free our copy ONLY when we
+    // own it. RocksDB + falcon cache disabled: value() handed out a fresh
+    // deserialised row and update() only serialises it back -- free ours.
+    // Heap: value() returned the backend-owned stored row -- keep alive.
+    // RocksDB + falcon cache ENABLED: value()/update() route through
+    // stateCache->get/put and the CACHE owns the row -- deleting here would
+    // double-free it (stateValueCallerOwned_ detection in open()).
+    if (stateValueCallerOwned_) {
         delete accumulators;
     }
 }
@@ -349,8 +361,18 @@ RowData* ProcTimeUnboundedPrecedingFunction::materialiseRow(omnistream::VectorBa
                 omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
                 batch->Get(i))
                               ->GetValue(rowId);
-            auto u32Str = std::make_unique<std::u32string>(str.begin(), str.end());
-            row->setString(i, new BinaryStringData(u32Str.get()));
+            // The bytes are UTF-8. Widening them BYTE-WISE into a u32string
+            // (the previous std::u32string(it, it) construction) turns a
+            // multi-byte sequence into one code point per byte: 0xC3 0xA9
+            // ("é") becomes U+00C3 U+00A9 and re-encodes to 4 mojibake bytes
+            // on the output side. decodeUTF8 walks real UTF-8 sequences and
+            // returns a heap u32string whose ownership BinaryStringData /
+            // LazyBinaryFormat takes over (a unique_ptr's .get() would leave
+            // the row holding a dangling string once the guard went out of
+            // scope).
+            std::u32string* u32Str = StringUtf8Utils::decodeUTF8(
+                reinterpret_cast<uint8_t*>(const_cast<char*>(str.data())), 0, static_cast<int>(str.size()));
+            row->setString(i, new BinaryStringData(u32Str));
         } else {
             delete row;
             throw std::runtime_error(
