@@ -12,6 +12,7 @@
 #ifndef OMNISTREAM_RETRACTABLETOPNFUNCTION_H
 #define OMNISTREAM_RETRACTABLETOPNFUNCTION_H
 
+#include <cstring>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -283,7 +284,8 @@ private:
                     break;
                 }
                 case omniruntime::type::DataTypeId::OMNI_DOUBLE: {
-                    if (*left->getDouble(col) != *right->getDouble(col)) {
+                    // Flink's BinaryRowData equaliser compares the stored bits, including NaN and signed zero.
+                    if (std::memcmp(left->getDouble(col), right->getDouble(col), sizeof(double)) != 0) {
                         return false;
                     }
                     break;

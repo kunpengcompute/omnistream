@@ -18,6 +18,7 @@
 #include "rank_range.h"
 #include "Top1Comparator.h"
 #include "types/logical/RowType.h"
+#include "table/typeutils/SortKeyCmp.h"
 #include "typeutils/InternalTypeInfo.h"
 #include "streaming/api/operators/StreamingRuntimeContext.h"
 #include "typeutils/RowDataSerializer.h"
@@ -27,7 +28,6 @@
 #include <unordered_map>
 #include <cstdint>
 #include <memory>
-#include <cstring>
 
 // FastTop1Function processes batches of rows and maintains the Top-1 per partition.
 // The partition key type is templated (KeyType).
@@ -40,6 +40,9 @@ public:
     ~FastTop1Function()
     {
         delete comparator;
+        if (backendType_ == omnistream::StateType::ROCKSDB) {
+            delete globalBest;
+        }
     }
     // Processes a batch of rows from inputBatch and writes results into outputBatch.
     void processBatch(
@@ -60,6 +63,12 @@ private:
     Top1Comparator<KeyType>* comparator = nullptr;
     SortedKVCache<KeyType, RowData*> kvCache;
     omnistream::StateType backendType_ = omnistream::StateType::HEAP;
+    SortKeyCmp globalSortKeyCmp;
+    std::unique_ptr<RowData> globalKey;
+    RowData* globalBest = nullptr;
+    bool globalStateLoaded = false;
+    void processGlobalBatch(omnistream::VectorBatch& batch,
+        typename KeyedProcessFunction<KeyType, RowData*, RowData*>::Context& ctx, TimestampedCollector& out);
     int compareRows(BinaryRowData* inputRow, BinaryRowData* previousRow);
     int compareRowsV2(omnistream::VectorBatch* vectorBatch, int rowId, BinaryRowData* previousRow);
 };
@@ -84,6 +93,10 @@ void FastTop1Function<KeyType>::open(const Configuration& context)
         INFO_RELEASE("FastTop1Function backend is mem");
         this->backendType_ = omnistream::StateType::HEAP;
     }
+    if (this->partitionKeyIndices.empty() && !this->sortKeyIndices.empty()) {
+        globalSortKeyCmp = SortKeyCmp(this->sortKeyTypeIds, this->sortOrder, this->sortNullsIsLast);
+        return;
+    }
     comparator = new Top1Comparator<KeyType>(
         this->partitionKeyTypeIds, this->partitionKeyIndices, this->sortKeyIndices, this->sortOrder);
 }
@@ -96,7 +109,15 @@ void FastTop1Function<KeyType>::processBatch(
 {
     int rowCount = inputBatch->GetRowCount();
     if (rowCount == 0) {
+        delete inputBatch;
         return;
+    }
+    if constexpr (std::is_same_v<KeyType, RowData*>) {
+        if (this->partitionKeyIndices.empty() && !this->sortKeyIndices.empty()) {
+            auto batch = std::unique_ptr<omnistream::VectorBatch>(inputBatch);
+            processGlobalBatch(*batch, ctx, out);
+            return;
+        }
     }
     // Find top-1 row IDs by partition using the helper function.
     // std::unordered_map<KeyType, int> top1RowIds = comparator->findTop1RowIdsByPartition(inputBatch);
@@ -159,6 +180,50 @@ void FastTop1Function<KeyType>::processBatch(
     }
     // Explicitly clear the `top1RowIds` map to release memory.
     kvCache.clearOldValues();
+}
+
+template <typename KeyType>
+void FastTop1Function<KeyType>::processGlobalBatch(omnistream::VectorBatch& batch,
+    typename KeyedProcessFunction<KeyType, RowData*, RowData*>::Context& ctx, TimestampedCollector& out)
+{
+    if (!globalKey) {
+        globalKey.reset(BinaryRowData::createBinaryRowDataWithMem(0));
+    }
+    ctx.setCurrentKey(globalKey.get());
+    ++this->requestCount;
+    if (!globalStateLoaded) {
+        globalBest = stateStore->value();
+        globalStateLoaded = true;
+    } else {
+        ++this->hitCount;
+    }
+    auto* previous = globalBest;
+    auto* best = previous;
+    std::vector<std::unique_ptr<RowData>> winners;
+    for (int i = 0; i < batch.GetRowCount(); ++i) {
+        auto row = std::unique_ptr<RowData>(batch.extractRowData(i));
+        if (best != nullptr && !globalSortKeyCmp(row.get(), best, &this->sortKeyIndices)) {
+            continue;
+        }
+        const auto timestamp = batch.getTimestamp(i);
+        if (best == nullptr) {
+            this->collectInsert(row.get(), 1, timestamp);
+        } else {
+            this->collectUpdateBefore(best, 1, timestamp);
+            this->collectUpdateAfter(row.get(), 1, timestamp);
+        }
+        best = row.get();
+        winners.push_back(std::move(row));
+    }
+    if (!winners.empty()) {
+        auto* output = this->createOutputBatch();
+        stateStore->update(winners.back().get(), false);
+        // Heap retains the winner pointer; RocksDB stores bytes and this cache
+        // owns the deserialized row. Replaced rows are no longer held by either.
+        globalBest = winners.back().release();
+        delete previous;
+        this->collectOutputBatch(out, output);
+    }
 }
 
 template <typename KeyType>

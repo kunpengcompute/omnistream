@@ -591,8 +591,10 @@ omnistream::VectorBatch* AbstractTopNFunction<KeyType>::createOutputBatch()
         rankVec->SetValues(0, collectedRanks.data(), numRows);
         outputBatch->Append(rankVec);
     }
-    outputBatch->setTimestamps(0, collectedTimestamps.data(), numRows);
-    outputBatch->setRowKinds(0, collectedRowKinds.data(), numRows);
+    for (int i = 0; i < numRows; ++i) {
+        outputBatch->setTimestamp(i, collectedTimestamps[i]);
+        outputBatch->setRowKind(i, collectedRowKinds[i]);
+    }
 
     collectedRows.clear();
     collectedRowKinds.clear();

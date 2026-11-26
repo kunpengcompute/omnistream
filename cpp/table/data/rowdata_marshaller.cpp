@@ -10,7 +10,7 @@ void SerializeLongIntoRowData(vec::BaseVector* baseVector, int32_t rowIdx, Binar
     if (baseVector->IsNull(rowIdx)) {
         result->setNullAt(pos);
     } else {
-        result->setLong(pos, reinterpret_cast<vec::Vector<int64_t>*>(baseVector)->GetValue(rowIdx));
+        result->setLong(pos, vec::VectorHelper::GetValueFromVector<int64_t>(baseVector, rowIdx));
     }
 }
 void SerializeIntIntoRowData(vec::BaseVector* baseVector, int32_t rowIdx, BinaryRowData* result, int32_t pos)
@@ -18,7 +18,7 @@ void SerializeIntIntoRowData(vec::BaseVector* baseVector, int32_t rowIdx, Binary
     if (baseVector->IsNull(rowIdx)) {
         result->setNullAt(pos);
     } else {
-        result->setInt(pos, reinterpret_cast<vec::Vector<int32_t>*>(baseVector)->GetValue(rowIdx));
+        result->setInt(pos, vec::VectorHelper::GetValueFromVector<int32_t>(baseVector, rowIdx));
     }
 }
 
@@ -27,7 +27,7 @@ void SerializeDoubleIntoRowData(vec::BaseVector* baseVector, int32_t rowIdx, Bin
     if (baseVector->IsNull(rowIdx)) {
         result->setNullAt(pos);
     } else {
-        result->setDouble(pos, reinterpret_cast<vec::Vector<double>*>(baseVector)->GetValue(rowIdx));
+        result->setDouble(pos, vec::VectorHelper::GetValueFromVector<double>(baseVector, rowIdx));
     }
 }
 
@@ -36,7 +36,7 @@ void SerializeBooleanIntoRowData(vec::BaseVector* baseVector, int32_t rowIdx, Bi
     if (baseVector->IsNull(rowIdx)) {
         result->setNullAt(pos);
     } else {
-        result->setBool(pos, reinterpret_cast<vec::Vector<bool>*>(baseVector)->GetValue(rowIdx));
+        result->setBool(pos, vec::VectorHelper::GetValueFromVector<bool>(baseVector, rowIdx));
     }
 }
 
@@ -54,20 +54,8 @@ void SerializeVarcharIntoRowData(vec::BaseVector* baseVector, int32_t rowIdx, Bi
 {
     if (baseVector->IsNull(rowIdx)) {
         result->setNullAt(pos);
-    } else if (baseVector->GetEncoding() == omniruntime::vec::OMNI_FLAT) {
-        auto casted =
-            reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
-                baseVector);
-        auto val = casted->GetValue(rowIdx);
-        result->setStringView(pos, val);
-    } else if (baseVector->GetEncoding() == omniruntime::vec::OMNI_DICTIONARY) {
-        auto casted = reinterpret_cast<omniruntime::vec::Vector<
-            omniruntime::vec::DictionaryContainer<std::string_view, omniruntime::vec::LargeStringContainer>>*>(
-            baseVector);
-        auto val = casted->GetValue(rowIdx);
-        result->setStringView(pos, val);
     } else {
-        throw std::runtime_error("encoding not supported");
+        result->setStringView(pos, vec::VectorHelper::GetFlatValue<OMNI_VARCHAR>(baseVector, rowIdx));
     }
 }
 
