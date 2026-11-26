@@ -59,6 +59,7 @@ omnistream::VectorBatch* BaseTemporalSortOperator::createOutputBatch(const std::
     for (size_t col = 0; col < typeIds_.size(); ++col) {
         switch (typeIds_[col]) {
             case OMNI_LONG:
+            case OMNI_TIME_WITHOUT_TIME_ZONE:
             case OMNI_TIMESTAMP:
             case OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
             case OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE:
