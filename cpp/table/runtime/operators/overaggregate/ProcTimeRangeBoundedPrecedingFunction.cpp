@@ -27,10 +27,10 @@ const char* const PROCESS_FUNCTION_NAME = "ProcTimeRangeBoundedPrecedingFunction
 
 // Same shape as ProcTimeUnboundedPrecedingFunction: restricted to the v1
 // over-aggregate whitelist SUM / SUM0 / COUNT. MAX / MIN are parsed but
-// rejected in initAggFunctions: MinMaxFunction::retract is a no-op and this
-// bounded window retracts evicted buckets, so they would silently compute
-// stale max/min after eviction (2026-11-25 review; no MinMax-retract
-// development plan).
+// rejected in parseDescription (CONSTRUCTION time, where the AVG/whitelist
+// check lives): MinMaxFunction::retract is a no-op and this bounded window
+// retracts evicted buckets, so they would silently compute a stale max/min
+// after eviction (2026-11-25 review; no MinMax-retract development plan).
 std::string extractAggName(const std::string& input)
 {
     std::regex aggRegex(R"((MAX|COUNT|SUM|MIN))", std::regex_constants::icase);
@@ -154,6 +154,22 @@ void ProcTimeRangeBoundedPrecedingFunction::parseDescription(const nlohmann::jso
         if (aggType == "NONE") {
             throw std::runtime_error("ProcTimeRangeBoundedPrecedingFunction: unsupported aggregate: " + name);
         }
+        // 2026-11-25 review: MinMaxFunction::retract is a no-op, but this
+        // bounded window retracts evicted buckets -- the accumulator would
+        // silently keep a stale max/min after eviction. MaxWithRetract/
+        // MinWithRetract semantics have no development plan (2025-11
+        // decision), so the bounded variant rejects MAX/MIN loudly AT
+        // CONSTRUCTION (this runs in the ctor, unlike initAggFunctions
+        // which first runs in open()) and the planner /
+        // ValidateOverAggOPStrategy whitelists keep such queries on the Java
+        // path. ProcTimeUnboundedPrecedingFunction KEEPS them: it never
+        // retracts.
+        if (aggType == "MAX" || aggType == "MIN") {
+            throw std::runtime_error(
+                "ProcTimeRangeBoundedPrecedingFunction: MAX/MIN are not supported on the bounded RANGE window "
+                "(MinMaxFunction::retract is unimplemented; the query should stay on the Java path): " +
+                name);
+        }
     }
 }
 
@@ -211,19 +227,12 @@ void ProcTimeRangeBoundedPrecedingFunction::initAggFunctions(int& accStartingInd
         AggsHandleFunction* function = nullptr;
         if (meta.aggType == "COUNT") {
             function = new CountFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
-        } else if (meta.aggType == "MAX" || meta.aggType == "MIN") {
-            // 2026-11-25 review: MinMaxFunction::retract is a no-op, but this
-            // bounded window retracts evicted buckets -- the accumulator would
-            // silently keep a stale max/min after eviction. MaxWithRetract/
-            // MinWithRetract semantics have no development plan (2025-11
-            // decision), so the bounded variant rejects MAX/MIN loudly and the
-            // planner / ValidateOverAggOPStrategy whitelists keep such queries
-            // on the Java path. ProcTimeUnboundedPrecedingFunction KEEPS them:
-            // it never retracts.
-            throw std::runtime_error(
-                "ProcTimeRangeBoundedPrecedingFunction: MAX/MIN are not supported on the bounded RANGE window "
-                "(MinMaxFunction::retract is unimplemented; the query should stay on the Java path)");
         } else if (meta.aggType == "SUM") {
+            // MAX/MIN never reach open(): parseDescription's whitelist loop
+            // (constructor time) already rejected them for the bounded
+            // window -- MinMaxFunction::retract is a no-op. If a new agg type
+            // ever slips past parseDescription, the else branch below still
+            // fails loudly instead of mis-executing.
             function = new SumFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
         } else {
             throw std::runtime_error(
