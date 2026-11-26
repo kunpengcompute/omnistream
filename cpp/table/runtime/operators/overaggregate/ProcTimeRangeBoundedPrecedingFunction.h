@@ -207,17 +207,6 @@ private:
     BinaryRowData* reuseAggValue = nullptr;        // reusable "aggregate values" row
     JoinedRowData* resultRow = nullptr;            // (input || aggValue) output row
 
-    // Key rows handed to setCurrentKey before the timer-registration window
-    // (2026-11-26 review). The timer service captures raw key POINTERS and
-    // never frees them (platform gap: TimerHeapInternalTimer destructors only
-    // manage Object* keys), while timer-key stability requires a fresh row
-    // per registration that no later element overwrites in place. Every fresh
-    // key row is recorded here and freed in the destructor: timers can fire
-    // until teardown, so nothing shorter-lived than the operator instance is
-    // safe. This also keeps the borrowed current-key pointers stored in
-    // RocksdbMapStateTable::entriesCache valid for the cache's whole life.
-    std::vector<RowData*> timerKeyCopies_;
-
     // ---- output collection (batched, TopN-style) ----
     std::vector<RowData*> collectedRows;           // owned materialised input rows
     std::vector<RowData*> collectedAggValues;      // owned per-row aggValue snapshots

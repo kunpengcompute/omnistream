@@ -446,27 +446,6 @@ void ProcTimeRowsBoundedPrecedingFunction::processRowForKey(RowData* input, RowD
                     if (ts < newSmallestTs) {
                         newSmallestTs = ts;
                     }
-                    if (backend == 2) {
-                        // 2026-11-26 review: on RocksDB entries() materialised
-                        // a fresh inner map into the state table's per-key cache
-                        // (deserialised tsKey copies -> bucket-vector copies ->
-                        // row copies). clearEntriesCache() -- here and before
-                        // every later entries() call -- destroys the map nodes
-                        // but never the pointed-to objects, so this loop is the
-                        // only place they can be freed. get()/put()/remove()
-                        // never touch the cache and the cache's outer key is a
-                        // borrowed current-key pointer (unowned, hashed by
-                        // pointer value only), so neither is affected. On heap
-                        // entries() serves the backend's live map and
-                        // everything stays backend-owned: RocksDB-only free.
-                        delete entry.first;
-                        if (entry.second != nullptr) {
-                            for (auto* row : *entry.second) {
-                                delete row;
-                            }
-                            delete entry.second;
-                        }
-                    }
                 }
             }
             // Java stores Long.MAX_VALUE when no bucket is left. The native

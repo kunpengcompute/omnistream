@@ -89,15 +89,6 @@ ProcTimeRangeBoundedPrecedingFunction::~ProcTimeRangeBoundedPrecedingFunction()
     for (auto* value : collectedAggValues) {
         delete value;
     }
-    // 2026-11-26 review: key rows captured by timer registrations were never
-    // freed (the timer service stores raw pointers and never deletes them).
-    // Free them here: by destructor time nothing dereferences a RowData* timer
-    // key any more -- TimerHeapInternalTimer destructors only manage Object*
-    // keys, and the remaining timer objects die with the timer service without
-    // hashing or comparing their keys.
-    for (auto* keyRow : timerKeyCopies_) {
-        delete keyRow;
-    }
     delete groupByKeySelector;
     delete resultRow;
     delete reuseAggValue;
@@ -516,26 +507,6 @@ void ProcTimeRangeBoundedPrecedingFunction::onTimer(
                 if (elementKey < limit) {
                     markToRemove.push_back(elementKey);
                 }
-                if (backend == 2) {
-                    // 2026-11-26 review: on RocksDB entries() materialised a
-                    // fresh inner map into the state table's per-key cache
-                    // (deserialised tsKey copies -> bucket-vector copies ->
-                    // row copies). clearEntriesCache() -- here and before every
-                    // later entries() call -- destroys the map nodes but never
-                    // the pointed-to objects, so this loop is the only place
-                    // they can be freed (the TopN operators share this hole).
-                    // get()/put()/remove() never touch the cache, so the dead
-                    // cache's dangling pointers are not dereferenced again. On
-                    // heap entries() serves the backend's live map and
-                    // everything stays backend-owned: RocksDB-only free.
-                    delete entry.first;
-                    if (entry.second != nullptr) {
-                        for (auto* row : *entry.second) {
-                            delete row;
-                        }
-                        delete entry.second;
-                    }
-                }
             }
         }
     }
@@ -727,16 +698,14 @@ void ProcTimeRangeBoundedPrecedingFunction::processElement(
     // mutate under it and corrupt the timer heap's dedup set (observed as
     // "Element exists in priority queue but not in dedup set"). Hand the
     // backend a fresh copy first, exactly like the platform WindowOperator
-    // hands a fresh KeySelector row per element. 2026-11-26 review: the copy
-    // is recorded in timerKeyCopies_ and freed in the destructor -- the timer
-    // service captures the POINTER and never deletes it, so the function must
-    // own the copy for the operator's whole lifetime (timers can fire until
-    // teardown).
+    // hands a fresh KeySelector row per element and never frees it
+    // (WindowOperator.cpp processBatch): the copy is deliberately not freed
+    // so every timer that captured it stays valid until it fires. [v1
+    // accepted leak: one key row per element, same cost profile as the
+    // window operator path - see over_aggregate_test_cases.md]
     RowData* currentKey = ctx->getCurrentKey();
     if (currentKey != nullptr) {
-        RowData* stableKeyCopy = currentKey->copy();
-        ctx->setCurrentKey(stableKeyCopy);
-        timerKeyCopies_.push_back(stableKeyCopy);
+        ctx->setCurrentKey(currentKey->copy());
     }
 
     long currentTime = timerService->currentProcessingTime();
@@ -771,16 +740,12 @@ void ProcTimeRangeBoundedPrecedingFunction::processBatch(
     // millisecond boundary land in different buckets, matching Java exactly.
     for (int i = 0; i < rowCount; ++i) {
         long currentTime = timerService->currentProcessingTime();
-        // Fresh key row per row (the KeySelector hands out a new object each
-        // call). A new-bucket row is captured as a raw pointer by the timer
-        // registration (which never frees it); an existing-bucket row is
-        // simply replaced by the next one. Either way it is recorded in
-        // timerKeyCopies_ and freed in the destructor (2026-11-26 review) --
-        // deleting earlier would dangle the timer's key or the ctx current
-        // key, and the timers can fire until teardown.
+        // The key row is NOT freed: it is the key the timer service captures
+        // at registration (see processElement's timer-key stability note).
+        // The KeySelector hands out a fresh row per call and the platform
+        // WindowOperator keeps its per-element key rows alive the same way.
         RowData* key = groupByKeySelector->getKey(inputBatch, i);
         ctx.setCurrentKey(key);
-        timerKeyCopies_.push_back(key);
         RowData* row = materialiseRow(inputBatch, i);
         processRowForKey(row, currentTime, timerService);
         delete row;
