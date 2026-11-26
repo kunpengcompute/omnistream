@@ -105,8 +105,8 @@ public:
                     THROW_LOGIC_EXCEPTION("rowtimeFieldIndex is not specified when watermarkStrategy is bounded");
                 }
                 int32_t rowtimeFieldIndex = opDescriptionJSON["rowtimeFieldIndex"];
-                watermarkStrategy =
-                    WatermarkStrategy::ForBoundedOutOfOrderness(rowtimeFieldIndex, outOfOrdernessMillis);
+                watermarkStrategy = WatermarkStrategy::ForBoundedOutOfOrderness(
+                    rowtimeFieldIndex, outOfOrdernessMillis, opDescriptionJSON.value("watermarkInclusive", false));
             } else {
                 // TODO: How to know which field is event time in Datastream?
                 // TODO：Currently, the watermark in Datastream is not correct.
