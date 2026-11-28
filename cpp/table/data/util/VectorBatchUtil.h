@@ -141,17 +141,24 @@ public:
     static omniruntime::vec::BaseVector* copyVectorByRowIds(
         omnistream::VectorBatch* vectorBatch, int32_t vectorIndex, std::vector<int32_t>& rowIds)
     {
+        if (vectorBatch == nullptr) {
+            THROW_RUNTIME_ERROR("vectorBatch cannot be nullptr");
+        }
+        auto* sourceVector = vectorBatch->Get(vectorIndex);
+        if (sourceVector == nullptr) {
+            THROW_RUNTIME_ERROR("vectorBatch contains a null vector at index " + std::to_string(vectorIndex));
+        }
         omniruntime::vec::BaseVector* result = nullptr;
-        if (vectorBatch->Get(vectorIndex)->GetEncoding() == omniruntime::vec::OMNI_FLAT ||
-            (vectorBatch->Get(vectorIndex)->GetTypeId() != omniruntime::type::OMNI_CHAR &&
-             vectorBatch->Get(vectorIndex)->GetTypeId() != omniruntime::type::OMNI_VARCHAR)) {
+        if (sourceVector->GetEncoding() == omniruntime::vec::OMNI_FLAT ||
+            (sourceVector->GetTypeId() != omniruntime::type::OMNI_CHAR &&
+             sourceVector->GetTypeId() != omniruntime::type::OMNI_VARCHAR)) {
             // The original vector is not varchar or it is varchar but flat
             result = omnistream::VectorBatchUtil::CopyPositionsVector(
-                vectorBatch->Get(vectorIndex), rowIds.data(), 0, static_cast<int32_t>(rowIds.size()));
+                sourceVector, rowIds.data(), 0, static_cast<int32_t>(rowIds.size()));
         } else {
             // It is a varchar dictionary, copy it out
             result = omnistream::VectorBatch::CopyPositionsAndFlatten(
-                vectorBatch->Get(vectorIndex), rowIds.data(), 0, static_cast<int32_t>(rowIds.size()));
+                sourceVector, rowIds.data(), 0, static_cast<int32_t>(rowIds.size()));
         }
         return result;
     }
@@ -178,10 +185,31 @@ public:
                 return reinterpret_cast<omniruntime::vec::Vector<int8_t>*>(vector)->CopyPositions(
                     positions, offset, length);
             }
+            case omniruntime::type::OMNI_DECIMAL64: {
+                // Vector<int64_t>::CopyPositions 不传 dataTypeId，DECIMAL64 会退化成
+                // OMNI_LONG(2)；这里逐位置拷贝并显式保留 OMNI_DECIMAL64。
+                if (UNLIKELY((positions == nullptr) || (length < 0))) {
+                    throw omniruntime::vec::OmniException(
+                        "OPERATOR_RUNTIME_ERROR", "positions is null or the input length is incorrect.");
+                }
+                auto* srcVector = reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(vector);
+                auto* copiedVector = new omniruntime::vec::Vector<int64_t>(length, omniruntime::type::OMNI_DECIMAL64);
+                for (int32_t i = 0; i < length; i++) {
+                    int32_t position = positions[offset + i];
+                    if (srcVector->IsNull(position)) {
+                        copiedVector->SetNull(i);
+                        continue;
+                    }
+                    copiedVector->SetValue(i, srcVector->GetValue(position));
+                }
+                return copiedVector;
+            }
             case omniruntime::type::OMNI_LONG:
             case omniruntime::type::OMNI_TIMESTAMP:
             case omniruntime::type::OMNI_DATE64:
-            case omniruntime::type::OMNI_DECIMAL64: {
+            case omniruntime::type::OMNI_TIME_WITHOUT_TIME_ZONE:
+            case omniruntime::type::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
+            case omniruntime::type::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE: {
                 return reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(vector)->CopyPositions(
                     positions, offset, length);
             }

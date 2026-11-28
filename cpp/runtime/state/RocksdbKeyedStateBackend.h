@@ -37,6 +37,8 @@
 #include "runtime/state/RocksDBFullSnapshotResources.h"
 #include "RegisteredKeyValueStateBackendMetaInfo.h"
 #include "table/data/RowData.h"
+#include "table/typeutils/SortedMapValue.h"
+#include "table/typeutils/RowDataIntPairSerializer.h"
 #include "table/runtime/operators/window/TimeWindow.h"
 #include "RocksDBConfigurableOptions.h"
 
@@ -244,6 +246,9 @@ public:
                     } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
                         delete reinterpret_cast<
                             RocksdbMapStateTable<K, VoidNamespace, RowData*, std::vector<RowData*>*>*>(stateTablePtr);
+                    } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
+                        delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, RowData*, RowDataIntPair*>*>(
+                            stateTablePtr);
                     } else if (
                         (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::BIGINT_BK) ||
                         (keyId == BackendDataType::OBJECT_BK && valueId == BackendDataType::POJO_BK) ||
@@ -278,8 +283,16 @@ public:
                         delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, int64_t>*>(stateTablePtr);
                     } else if (dataId == BackendDataType::OBJECT_BK || dataId == BackendDataType::POJO_BK) {
                         delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, Object*>*>(stateTablePtr);
+                    } else if (dataId == BackendDataType::ROW_LIST_BK) {
+                        delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, std::vector<RowData*>*>*>(
+                            stateTablePtr);
                     } else if (dataId == BackendDataType::EXTERNAL_BIGINT_BK) {
                         delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, int64_t>*>(stateTablePtr);
+                    } else if (dataId == BackendDataType::SORTED_MAP_BK) {
+                        delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, SortedMapValue*>*>(stateTablePtr);
+                    } else if (dataId == BackendDataType::SET_LONG) {
+                        delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, std::vector<long>*>*>(
+                            stateTablePtr);
                     } else {
                         GErrorLog("Unhandled VALUE state type in dispose: dataId=" + std::to_string((int)dataId));
                     }
@@ -475,6 +488,13 @@ void RocksdbKeyedStateBackend<K>::flushFalconCacheBeforeCheckpoint()
                 state->stateCache->flush();
                 state->stateCache->clearAll();
             }
+        } else if (dataId == BackendDataType::ROW_LIST_BK) {
+            // ValueState<List<RowData>> (e.g. SinkUpsertMaterializer "values")
+            auto* state = reinterpret_cast<RocksdbValueState<K, VoidNamespace, std::vector<RowData*>*>*>(entry.second);
+            if (state != nullptr && state->stateCache != nullptr) {
+                state->stateCache->flush();
+                state->stateCache->clearAll();
+            }
         } else {
             NOT_IMPL_EXCEPTION;
         }
@@ -508,6 +528,14 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSeri
 
     // Currently only StreamingJoinOperator with BinaryRow uses MapState. It's namespace is VoidNamespace
     if (namespaceSerializer->getBackendId() != BackendDataType::VOID_NAMESPACE_BK) {
+        // Window rank: MapState<RowData sortKey, List<RowData>> partitioned by the
+        // window-end namespace (LongSerializer), mirroring Flink's
+        // WindowMapState<Long, List<RowData>> in WindowRankProcessor.
+        if (namespaceSerializer->getBackendId() == BackendDataType::BIGINT_BK && keyId == BackendDataType::ROW_BK &&
+            valueId == BackendDataType::ROW_LIST_BK) {
+            return (uintptr_t)createOrUpdateInternalMapState<int64_t, RowData*, std::vector<RowData*>*>(
+                namespaceSerializer, stateDesc);
+        }
         NOT_IMPL_EXCEPTION;
     }
     // <N, UK, UV>
@@ -550,6 +578,10 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSeri
     } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, std::vector<RowData*>*>(
             namespaceSerializer, stateDesc);
+    } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
+        // UpdatableTopNFunction's "data-state-with-update": MapState<rowKey, RowDataIntPair>.
+        return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, RowDataIntPair*>(
+            namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::BIGINT_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, Object*, Object*>(
             namespaceSerializer, stateDesc);
@@ -586,6 +618,13 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetValueState(TypeSerializer* namespaceSe
         return (uintptr_t)createOrUpdateInternalValueState<VoidNamespace, Object*>(namespaceSerializer, stateDesc);
     } else if (dataId == BackendDataType::SET_LONG) {
         return (uintptr_t)createOrUpdateInternalValueState<VoidNamespace, std::vector<long>*>(
+            namespaceSerializer, stateDesc);
+    } else if (dataId == BackendDataType::ROW_LIST_BK) {
+        // ValueState<List<RowData>> (e.g. SinkUpsertMaterializer "values")
+        return (uintptr_t)createOrUpdateInternalValueState<VoidNamespace, std::vector<RowData*>*>(
+            namespaceSerializer, stateDesc);
+    } else if (dataId == BackendDataType::SORTED_MAP_BK) {
+        return (uintptr_t)createOrUpdateInternalValueState<VoidNamespace, SortedMapValue*>(
             namespaceSerializer, stateDesc);
     } else if (dataId == BackendDataType::EXTERNAL_BIGINT_BK) {
         return (uintptr_t)createOrUpdateInternalValueState<VoidNamespace, int64_t>(namespaceSerializer, stateDesc);
