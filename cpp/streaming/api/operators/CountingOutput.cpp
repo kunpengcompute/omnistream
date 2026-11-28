@@ -11,6 +11,7 @@
  */
 
 #include "CountingOutput.h"
+#include "streaming/runtime/streamrecord/StreamRecordHelper.h"
 #include "table/utils/VectorBatchSerializationUtils.h"
 
 CountingOutput::CountingOutput(
@@ -37,9 +38,11 @@ void CountingOutput::emitWatermark(Watermark* mark)
 void CountingOutput::collect(void* record)
 {
     if (numRecordsOut != nullptr) {
+        const auto* streamRecord = static_cast<StreamRecord*>(record);
         numRecordsOut->Inc(
-            reinterpret_cast<omnistream::VectorBatch*>(reinterpret_cast<StreamRecord*>(record)->getValue())
-                ->GetRowCount());
+            streamRecord->getValueType() == RecordValueType::VECTOR_BATCH
+                ? static_cast<omnistream::VectorBatch*>(streamRecord->getValue())->GetRowCount()
+                : 1);
     }
     output->collect(record);
 }
@@ -77,8 +80,11 @@ void BytesCountingOutput::emitWatermark(Watermark* mark)
 void BytesCountingOutput::collect(void* record)
 {
     if (numBytesOut != nullptr) {
-        long numBytesOutCount = omnistream::VectorBatchSerializationUtils::calculateVectorBatchSerializableSize(
-            reinterpret_cast<omnistream::VectorBatch*>(reinterpret_cast<StreamRecord*>(record)->getValue()));
+        const auto* streamRecord = static_cast<StreamRecord*>(record);
+        long numBytesOutCount = streamRecord->getValueType() == RecordValueType::VECTOR_BATCH
+                                    ? omnistream::VectorBatchSerializationUtils::calculateVectorBatchSerializableSize(
+                                          static_cast<omnistream::VectorBatch*>(streamRecord->getValue()))
+                                    : static_cast<long>(StreamRecordHelper::getRecordSizeInBytes(streamRecord));
         numBytesOut->Inc(numBytesOutCount);
     }
     output->collect(record);

@@ -40,6 +40,20 @@ void LocalSlicingWindowAggOperator::open()
 void LocalSlicingWindowAggOperator::processBatch(StreamRecord* input)
 {
     auto record = std::unique_ptr<StreamRecord>(input);
+    if (record->getValueType() == RecordValueType::BINARY_ROW_DATA) {
+        auto row = std::unique_ptr<BinaryRowData>(static_cast<BinaryRowData*>(record->getValue()));
+        if (description.value("InputRecordType", std::string()) != "BINARY_ROW_DATA" ||
+            !description.contains("windowEndIndex") || !keyedIndex.empty() ||
+            dynamic_cast<WindowedSliceAssigner*>(sliceAssigner) == nullptr) {
+            throw std::invalid_argument("Unexpected direct RowData local window input");
+        }
+        const int index = description["windowEndIndex"].get<int>();
+        if (!row || index < 0 || index >= row->getArity() || row->isNullAt(index)) {
+            throw std::invalid_argument("Invalid RowData local window end");
+        }
+        windowBuffer->addRowData(row.get(), *row->getLong(index));
+        return;
+    }
     auto batch = reinterpret_cast<omnistream::VectorBatch*>(record->getValue());
 
     if (!batch) {

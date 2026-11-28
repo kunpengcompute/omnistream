@@ -46,6 +46,8 @@ public:
     void addVectorBatch(
         omnistream::VectorBatch* elementBatch, std::vector<int64_t>& sliceEndArr, std::vector<bool>& dropArr);
     void addVectorBatch(omnistream::VectorBatch* elementBatch, std::vector<int64_t>& sliceEndArr);
+    // Consumes values synchronously; the caller retains ownership of the input row.
+    void addRowData(RowData* row, int64_t windowEnd);
     void advanceProgress(long currentProgress);
     void flush();
     void close()
@@ -71,6 +73,8 @@ private:
     std::unordered_map<WindowKey, std::vector<std::unique_ptr<RowData>>> globalRecordsBuffer;
     // optimization: localRecordsBuffer save the windowKey, and the vector of combinedId for the input row data.
     std::unordered_map<WindowKey, std::vector<int64_t>> localRecordsBuffer;
+    std::unordered_map<int64_t, std::unique_ptr<RowData>> localRowAccumulators;
+    std::shared_ptr<RowData> localEmptyKey;
     int64_t recordsBufferSize_ = 0; // TODO: this is a temp fix, preventing the recordsBuffer be too large
     const int64_t recordsBufferSizeLimit_ =
         100000; // TODO: this is a temp fix, preventing the recordsBuffer be too large

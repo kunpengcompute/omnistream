@@ -281,6 +281,38 @@ void RecordsWindowBuffer::addVectorBatch(omnistream::VectorBatch* input, std::ve
     }
 }
 
+void RecordsWindowBuffer::addRowData(RowData* row, int64_t windowEnd)
+{
+    if (!isWindowAgg || !keyedIndex.empty() ||
+        description.value("InputRecordType", std::string()) != "BINARY_ROW_DATA") {
+        throw std::invalid_argument("Direct RowData requires an enabled unkeyed local aggregate");
+    }
+    if (!RowDataUtil::isAccumulateMsg(row->getRowKind())) {
+        throw std::invalid_argument("Direct local MAX/COUNT requires accumulating input");
+    }
+    bool needsFlush;
+    {
+        std::lock_guard<std::mutex> lock(bufferMutex);
+        if (!localEmptyKey) {
+            localEmptyKey.reset(BinaryRowData::createBinaryRowDataWithMem(0));
+        }
+        auto it = localRowAccumulators.find(windowEnd);
+        if (it == localRowAccumulators.end()) {
+            it =
+                localRowAccumulators.emplace(windowEnd, std::unique_ptr<RowData>(localAggregator->createAccumulators()))
+                    .first;
+        }
+        localAggregator->setAccumulators(windowEnd, it->second.get());
+        localAggregator->accumulate(row);
+        localAggregator->getAccumulators();
+        minSliceEnd = std::min(minSliceEnd, windowEnd);
+        needsFlush = ++recordsBufferSize_ > recordsBufferSizeLimit_;
+    }
+    if (needsFlush) {
+        flush();
+    }
+}
+
 void RecordsWindowBuffer::advanceProgress(long currentProgress)
 {
     if (!TimeWindowUtil::isWindowFired(minSliceEnd, currentProgress, shiftTimeZone)) {
@@ -294,9 +326,14 @@ void RecordsWindowBuffer::flush()
 {
     if (isWindowAgg) {
         decltype(localRecordsBuffer) localBuffer;
+        decltype(localRowAccumulators) rowBuffer;
         {
             std::lock_guard<std::mutex> lock(bufferMutex);
             std::swap(localBuffer, localRecordsBuffer);
+            std::swap(rowBuffer, localRowAccumulators);
+            for (const auto& entry : rowBuffer) {
+                localBuffer.try_emplace(WindowKey(entry.first, localEmptyKey));
+            }
             minSliceEnd = INT64_MAX;
         }
         if (localBuffer.empty()) {
@@ -310,10 +347,22 @@ void RecordsWindowBuffer::flush()
             WindowKey currentKey = pair.first;
             std::vector<int64_t>& combinedIdArr = pair.second;
 
-            if (combinedIdArr.empty()) {
+            auto direct = rowBuffer.find(currentKey.getWindow());
+            if (combinedIdArr.empty() && direct == rowBuffer.end()) {
                 continue;
             }
-            winAggProcess(currentKey, combinedIdArr);
+            if (!combinedIdArr.empty()) {
+                winAggProcess(currentKey, combinedIdArr);
+                if (direct != rowBuffer.end()) {
+                    localAggregator->setAccumulators(currentKey.getWindow(), accWindowRow->getRow1());
+                    localAggregator->merge(currentKey.getWindow(), direct->second.get());
+                    localAggregator->getAccumulators();
+                }
+            } else {
+                windowRow->setField(0, currentKey.getWindow());
+                accWindowRow->replace(direct->second.release(), windowRow.get());
+                resultRow->replace(currentKey.getKey().get(), accWindowRow.get());
+            }
 
             for (int colIndex = 0; colIndex < numColumns; ++colIndex) {
                 switch (outputTypeIds[colIndex]) {
