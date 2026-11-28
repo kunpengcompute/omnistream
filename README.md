@@ -2,15 +2,16 @@
 
 [English](README_en.md) | 简体中文
 
-本文档介绍OmniStream 1.4.0（基于Flink 1.16.3的Flink Native化加速特性），涵盖项目简介、架构介绍、约束与限制、环境部署与学习文档入口，适用于需要提升Flink实时分析性能的开发与运维人员。
+本文档介绍OmniStream 1.5.0（基于Flink 1.16.3的Flink Native化加速特性），涵盖项目简介、架构介绍、约束与限制、环境部署与学习文档入口，适用于需要提升Flink实时分析性能的开发与运维人员。
 
 ## 最新消息<a name="ZH-CN_TOPIC_0000002517961774"></a>
 
-- \[2026.09.30\]：发布OmniStream 1.4.0。支持checkpoint/savepoint；SQL场景下，支持Join/Deduplicate/Rank算子通过canonical格式的savepoint与Flink进行作业切换。
-- \[2026.06.30\]：发布OmniStream 1.3.0。在SQL场景中，支持WindowAgg、WindowJoin算子，Calc算子支持UDF函数注册，Calc算子支持JSON_VALUE、JSON_QUERY、COALESCE、PROCTIME_MATERIALIZE、CHAR_LENGTH、TO_TIMESTAMP_LTZ内置函数，Calc算子支持INTEGER、TIMESTAMP_WITH_LOCAL_TIMEZONE(3)数据类型。
-- \[2026.03.30\]：发布OmniStream 1.2.0。增加UDF翻译工具所使用依赖的头文件安装内容，在有状态场景下使能OmniStateStore加速特性。
-- \[2025.12.30\]：发布OmniStream 1.1.0。在SQL场景中，新增支持task级别算子回退机制；在DataStream场景中，KeyedCoProcess算子支持checkpoint、restore。
-- \[2025.06.30\]：发布OmniStream 1.0.0。SQL：实现了Calc、GroupAgg、Join、Deduplicate、Rank、Window、Kafka Source/Sink算子加速；实现了高效数据组织方式OmniVec；实现了对内存和RocksDB状态后端的支持。 DataStream：实现了Kafka Source、Kafka Sink、Map、FlatMap、 Reduce、Filter算子加速；实现了UDF基础框架和UDF翻译基础库，支持UDF自动Native化框架成功运行DataStream Wordcount等有状态和无状态用例；实现了对内存状态后端的支持。
+- \[2026-12-30\]：发布OmniStream 1.5.0。SQL场景下，支持Correlate算子，支持算子粒度metrics，支持CSV格式的filesystem connector，支持Source、Sink的Task级别回退，支持IS TRUE、IS NOT TRUE、IS FALSE、IS NOT FALSE、IS NULL、IS NOT NULL表达式，支持配置数据源的空闲超时时间（`table.exec.source.idle-timeout`）,支持WindowJoin/WindowAggregate/GroupWindowAggregate/GroupAggregate算子通过canonical格式的savepoint与Flink进行作业切换。
+- \[2026-09-30\]：发布OmniStream 1.4.0。支持checkpoint/savepoint；SQL场景下，支持Join/Deduplicate/Rank算子通过canonical格式的savepoint与Flink进行作业切换。
+- \[2026-06-30\]：发布OmniStream 1.3.0。在SQL场景中，支持WindowAgg、WindowJoin算子，Calc算子支持UDF函数注册，Calc算子支持JSON_VALUE、JSON_QUERY、COALESCE、PROCTIME_MATERIALIZE、CHAR_LENGTH、TO_TIMESTAMP_LTZ内置函数，Calc算子支持INTEGER、TIMESTAMP_WITH_LOCAL_TIMEZONE(3)数据类型。
+- \[2026-03-30\]：发布OmniStream 1.2.0。增加UDF翻译工具所使用依赖的头文件安装内容，在有状态场景下使能OmniStateStore加速特性。
+- \[2025-12-30\]：发布OmniStream 1.1.0。在SQL场景中，新增支持task级别算子回退机制；在DataStream场景中，KeyedCoProcess算子支持checkpoint、restore。
+- \[2025-06-30\]：发布OmniStream 1.0.0。SQL：实现了Calc、GroupAgg、Join、Deduplicate、Rank、Window、Kafka Source/Sink算子加速；实现了高效数据组织方式OmniVec；实现了对内存和RocksDB状态后端的支持。 DataStream：实现了Kafka Source、Kafka Sink、Map、FlatMap、 Reduce、Filter算子加速；实现了UDF基础框架和UDF翻译基础库，支持UDF自动Native化框架成功运行DataStream Wordcount等有状态和无状态用例；实现了对内存状态后端的支持。
 
 ## 项目简介<a name="ZH-CN_TOPIC_0000002517961778"></a>
 
@@ -77,8 +78,6 @@ OmniStream Flink Native化的配置限制包括数据类型、算子支持、状
 
 - 当前OmniStream Flink Native化版本支持Nexmark用例集，支持Nexmark中的数据类型及内置函数。
 - 支持的数据类型：BIGINT、TIMESTAMP\(3\)和VARCHAR。
-- 支持的表达式：+ - \* /。
-- 支持的内置函数：LOWER、SPLIT\_INDEX、DATE\_FORMAT、MOD和COUNT\_CHAR。
 - 支持的GroupAggregate聚合函数类型：SUM\(BIGINT\)、COUNT\(BIGINT\)、AVG \(BIGINT\)、MIN\(BIGINT\)、MIN\(VARCHAR\)、MAX \(BIGINT\)、MAX\(VARCHAR\)。
 - Join算子的JoinKey只支持BIGINT类型，操作类型只支持InnerJoin。
 - Deduplicate和Rank算子partition by只支持BIGINT类型，查询表的所有字段需要为支持的数据类型，且只支持ROW\_NUMBER函数。Rank的PARTITION BY仅支持一个字段，且类型为BIGINT。TOPN的ORDER BY支持一个字段BIGINT，并且是DESC。TOP1的ORDER BY支持最多两个字段，类型可以是BIGINT TIMESTAMP\(3\)，排序规则可以是DESC，ASC。
@@ -89,10 +88,12 @@ OmniStream Flink Native化的配置限制包括数据类型、算子支持、状
 - LookupJoin算子的外部表数据源仅支持CSV文件。
 - 状态后端只支持内存和RocksDB。
 - Flink会将状态存储在内存状态后端中，内存使用会随时间和处理数据量增长，OmniStream使用列式向量化架构优化性能，状态存储跟原生行为一致，处理速度比原生Flink更快，使用内存增长速度比原生快，提升性能的同时对于空间的需求也增大，因此当前Nexmark基准测试用例输入数据量最大只支持5千万数据。
-- SQL场景下，OmniStream当前仅支持Join算子/Deduplicate算子/Rank算子通过canonical格式的Savepoint（SP）实现与Flink进行作业切换。
-- SQL场景下，OmniStream当前仅支持事件时间语义，且仅支持指定数据类型为TIMESTAMP(3)的字段作为事件时间。
+- OmniStream当前仅支持Join算子/Deduplicate算子/Rank算子/WindowJoin算子/WindowAggregate算子/GroupWindowAggregate算子/GroupAggregate算子通过canonical格式的Savepoint（SP）实现与Flink进行作业切换。
+- OmniStream当前仅支持事件时间语义，且仅支持指定数据类型为TIMESTAMP(3)的字段作为事件时间。
 - 受列式向量化架构影响，在Kafka数据源下，OmniStream的Watermark推进机制与Flink存在差异，依赖Watermark推进的算子（如Window算子）可能产生与Flink不一致的计算结果。
-- SQL场景下，OmniStream暂不支持配置数据源的空闲超时时间（table.exec.source.idle-timeout）。
+- 仅Calc算子、Correlate算子支持算子粒度metrics，且仅支持numRecordsIn、numRecordsInPerSecond、numRecordsOut、numRecordsOutPerSecond、numBytesIn、numBytesInPerSecond、numBytesOut、numBytesOutPerSecond。
+- CSV格式的filesystem connector不支持任意checkpoint配置，并且不支持配置csv.disable-quote-character、csv.array-element-delimiter；csv.field-delimiter、csv.quote-character、csv.escape-character仅允许配置单个ASCII字符。
+- Correlate算子当前支持INNER JOIN和LEFT JOIN，且仅支持函数类为org.example.sql.JsonSplit、函数名为jsontest或nrejsontest的特定UDTF。
 
 **DataStream<a name="zh-cn_topic_0000002512242608_section14862183194614"></a>**
 
