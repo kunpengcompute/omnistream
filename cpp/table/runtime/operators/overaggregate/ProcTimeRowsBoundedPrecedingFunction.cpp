@@ -447,6 +447,30 @@ void ProcTimeRowsBoundedPrecedingFunction::processRowForKey(RowData* input, RowD
                         newSmallestTs = ts;
                     }
                 }
+                if (backend == 2) {
+                    // Caller-owned values only (rows + bucket vector), the
+                    // RetractableTopN::flushPartition / WindowRank::fireWindow
+                    // shape, identical to the RangeBounded scan. Keys belong
+                    // to the cache's emhash7 map (its destructor releases
+                    // them via clearEntriesCache() below) and the borrowed
+                    // map itself is never deleted here -- see the contract
+                    // comment in ProcTimeRangeBoundedPrecedingFunction.cpp
+                    // and the 2026-11-30 section of over_aggregate_test_cases.md.
+                    for (auto& entry : *allEntries) {
+                        if (entry.second != nullptr) {
+                            for (RowData* row : *entry.second) {
+                                delete row;
+                            }
+                            delete entry.second;
+                        }
+                    }
+                    auto* rocksInputState =
+                        dynamic_cast<RocksdbMapState<RowData*, VoidNamespace, RowData*, std::vector<RowData*>*>*>(
+                            inputState);
+                    if (rocksInputState != nullptr) {
+                        rocksInputState->clearEntriesCache();
+                    }
+                }
             }
             // Java stores Long.MAX_VALUE when no bucket is left. The native
             // ValueState<int64_t> cannot hold INT64_MAX: value() treats it as

@@ -505,32 +505,33 @@ void ProcTimeRangeBoundedPrecedingFunction::onTimer(
                 rocksInputState->clearEntriesCache();
             }
         }
-        // 2026-11-30 crash forensics (2026-11-27
-        // DualBackendConsistencyRocksDB SIGSEGV, root cause settled):
-        // entries() materialises fresh (tsKey row, bucket vector, buffered
-        // rows) copies into the state table's per-key cache on every
-        // rebuild, and nothing releases them -- clearEntriesCache()
-        // destroys the map nodes but never the pointees (the platform
-        // ownership hole, shared with TopN). The 2026-11-26 review fix
-        // freed them in this loop, and that proved NOT memory-safe on
-        // RocksDB: probe forensics localised the poisoning of the LIVE
-        // step-4 tsKey row to this very loop (its vptr flips from healthy
-        // to a heap address exactly between the pre-scan and post-scan
-        // heartbeats, and the poison value is the address of the bucket
-        // vector this loop had just deleted) -- the allocator hands one
-        // scan-freed chunk to TWO live owners in the same round (the
-        // step-4 tsKey and an entries()-materialised copy), and the
-        // second delete writes allocator freelist data over the first
-        // owner. Every free in this operator was audited single-shot
-        // (each object deleted exactly once by exactly one site), so the
-        // double hand-out is planted below the operator layer (entries()
-        // materialisation / deserialiser / allocator recycle). Until the
-        // platform folds release semantics into clearEntriesCache(), the
-        // materialised copies stay cache-resident and are deliberately
-        // NOT freed: the per-fire materialisation leak is bounded by the
-        // clearEntriesCache() cadence and accepted, the same acceptance
-        // as the purgeAllState() leak. (Heap entries() serves the
-        // backend's own live objects; nothing here applies to it.)
+        // Ownership of entries()' result on RocksDB -- the contract the
+        // platform's own operators implement (2026-11-30 repo scan):
+        //   - outer key: the BORROWED current-key pointer (here the
+        //     timer key, kept alive by timerKeyCopies_); the cache
+        //     hashes its pointer value only -- never freed, by design.
+        //   - inner keys: owned by the cache's emhash7 map; ~HashMap
+        //     deletes pointer keys (emhash7.hpp), so they are released
+        //     exactly once by clearEntriesCache().
+        //   - values (bucket vector + buffered rows): CALLER-OWNED, freed
+        //     by the operator after use -- the exact pattern of
+        //     RetractableTopNFunction::flushPartition and
+        //     WindowRankProcessor::fireWindow, whose comments warn that
+        //     freeing the KEYS (or deleting the borrowed cache map) is
+        //     the double-free that crashes at emhash7.hpp:759.
+        // History: the 2026-11-26 review fix freed "the inner graph" and
+        // crashed DualBackendConsistencyRocksDB -- probe forensics showed
+        // the live step-4 tsKey aliasing an entries()-materialised chunk
+        // whose freelist metadata overwrote its vptr (full narrative in
+        // the 2026-11-30 section of over_aggregate_test_cases.md). That
+        // retracted free's exact scope is unrecoverable, so the crash
+        // fits BOTH theories: (a) it freed cache-owned keys/map -- the
+        // emhash7 double-free the stock comments warn about; or (b) the
+        // platform retains pointers into materialised values. This
+        // version frees STRICTLY the caller-owned values, exactly like
+        // the stock operators; if it still crashes, theory (b) is proven
+        // and the platform escalation stands. (Heap entries() serves the
+        // backend's own live objects; the free below is RocksDB-gated.)
         auto* allEntries = inputState->entries();
         if (allEntries != nullptr) {
             for (auto& entry : *allEntries) {
@@ -538,6 +539,28 @@ void ProcTimeRangeBoundedPrecedingFunction::onTimer(
                 int64_t elementKey = *entry.first->getLong(0);
                 if (elementKey < limit) {
                     markToRemove.push_back(elementKey);
+                }
+            }
+            if (backend == 2) {
+                // Caller-owned values only (rows + bucket vector), the
+                // RetractableTopN::flushPartition / WindowRank::fireWindow
+                // shape. Keys belong to the cache's emhash7 map (released
+                // by its destructor via clearEntriesCache() below) and the
+                // borrowed map itself is never deleted here -- see the
+                // contract comment above.
+                for (auto& entry : *allEntries) {
+                    if (entry.second != nullptr) {
+                        for (RowData* row : *entry.second) {
+                            delete row;
+                        }
+                        delete entry.second;
+                    }
+                }
+                auto* rocksInputState =
+                    dynamic_cast<RocksdbMapState<RowData*, VoidNamespace, RowData*, std::vector<RowData*>*>*>(
+                        inputState);
+                if (rocksInputState != nullptr) {
+                    rocksInputState->clearEntriesCache();
                 }
             }
         }
