@@ -51,6 +51,7 @@ void* BinaryRowDataSerializer::deserialize(DataInputView& source)
         source.readFully(reUse_->getSegment(), reUse_->getBufferCapacity(), 0, length);
         reUse_->setSizeInBytes(length);
     }
+
     return reUse_;
 }
 

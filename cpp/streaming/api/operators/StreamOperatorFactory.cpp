@@ -30,6 +30,8 @@
 #include "table/runtime/operators/misc/DropUpdateBeforeOperator.h"
 #include "table/runtime/operators/deduplicate/ProcTimeDeduplicateKeepFirstRowFunction.h"
 #include "table/runtime/operators/deduplicate/ProcTimeDeduplicateKeepLastRowFunction.h"
+#include "table/runtime/operators/sort/RowTimeSortOperator.h"
+#include "table/runtime/operators/sort/ProcTimeSortOperator.h"
 #include "streaming/api/operators/KeyedProcessOperator.h"
 #include "table/runtime/operators/join/stream/StreamingJoinOperator.h"
 #include "table/runtime/operators/join/stream/StreamingSemiAntiJoinOperator.h"
@@ -305,6 +307,14 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
             nullptr);
         watermarkAssignerOperator->setup();
         return static_cast<OneInputStreamOperator*>(watermarkAssignerOperator);
+    } else if (uniqueName == OPERATOR_NAME_ROW_TIME_SORT || uniqueName == OPERATOR_NAME_PROC_TIME_SORT) {
+        BaseTemporalSortOperator* op = uniqueName == OPERATOR_NAME_ROW_TIME_SORT
+                                           ? static_cast<BaseTemporalSortOperator*>(
+                                                 new RowTimeSortOperator(opConfig.getDescription(), chainOutput))
+                                           : static_cast<BaseTemporalSortOperator*>(
+                                                 new ProcTimeSortOperator(opConfig.getDescription(), chainOutput));
+        op->setup();
+        return static_cast<OneInputStreamOperator*>(op);
     } else if (uniqueName == OPERATOR_NAME_KEYED_PROCESS_OPERATOR) {
         if (auto* dedup = CreateDeduplicateOp(
                 ClassifyDeduplicate(opConfig.getDescription(), opConfig.getName()),
@@ -539,6 +549,15 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
     } else if (operatorID == OPERATOR_NAME_WATERMARK_ASSIGNER) {
         // TODO: Idle timeout is currently set to 0, but might change depending on the config
         return CreateWatermarkAssignerOp(opDesc, chainOutput, task);
+    } else if (operatorID == OPERATOR_NAME_ROW_TIME_SORT || operatorID == OPERATOR_NAME_PROC_TIME_SORT) {
+        auto description = nlohmann::json::parse(opDesc.getDescription());
+        BaseTemporalSortOperator* op =
+            operatorID == OPERATOR_NAME_ROW_TIME_SORT
+                ? static_cast<BaseTemporalSortOperator*>(new RowTimeSortOperator(description, chainOutput))
+                : static_cast<BaseTemporalSortOperator*>(new ProcTimeSortOperator(description, chainOutput));
+        op->setProcessingTimeService(task->createProcessingTimeService());
+        op->setup(std::move(task));
+        return static_cast<OneInputStreamOperator*>(op);
     } else if (operatorID == OPERATOR_NAME_KEYED_PROCESS_OPERATOR) {
         return CreateKeyedProcessOp(opDesc, chainOutput, task);
     } else if (

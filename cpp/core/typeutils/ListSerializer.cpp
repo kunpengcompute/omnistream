@@ -11,6 +11,37 @@
 
 #include "ListSerializer.h"
 #include "basictypes/java_util_List.h"
+#include "table/typeutils/RowDataSerializer.h"
+
+BackendDataType ListSerializer::getBackendId() const
+{
+    return dynamic_cast<RowDataSerializer*>(elementSerializer) != nullptr ? BackendDataType::ROW_LIST_BK
+                                                                          : BackendDataType::OBJECT_BK;
+}
+
+void ListSerializer::serialize(void* record, DataOutputSerializer& target)
+{
+    auto* serializer = dynamic_cast<RowDataSerializer*>(elementSerializer);
+    if (serializer == nullptr) NOT_IMPL_EXCEPTION;
+    auto* rows = static_cast<std::vector<RowData*>*>(record);
+    target.writeInt(static_cast<int>(rows->size()));
+    for (auto* row : *rows) serializer->serialize(row, target);
+}
+
+void* ListSerializer::deserialize(DataInputView& source)
+{
+    auto* serializer = dynamic_cast<RowDataSerializer*>(elementSerializer);
+    if (serializer == nullptr) NOT_IMPL_EXCEPTION;
+    const int size = source.readInt();
+    if (size < 0) throw std::invalid_argument("Negative RowData list size");
+    auto* rows = new std::vector<RowData*>();
+    rows->reserve(size);
+    for (int i = 0; i < size; ++i) {
+        auto* row = static_cast<RowData*>(serializer->deserialize(source));
+        rows->push_back(row->copy());
+    }
+    return rows;
+}
 
 ListSerializer::ListSerializer(TypeSerializer* elementSerializer) : elementSerializer(elementSerializer)
 {

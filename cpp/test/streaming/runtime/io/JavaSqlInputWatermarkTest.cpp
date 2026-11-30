@@ -68,7 +68,10 @@ public:
         events.emplace_back("record");
     }
     void emitWatermark(Watermark* value) override { events.push_back(std::to_string(value->getTimestamp())); }
-    void emitWatermarkStatus(WatermarkStatus*) override {}
+    void emitWatermarkStatus(WatermarkStatus* value) override
+    {
+        events.emplace_back(value->IsIdle() ? "idle" : "active");
+    }
 };
 
 TEST(JavaSqlInputWatermarkTest, FlushesPartialBatchBeforeWatermarkAndDoesNotDuplicateIt)
@@ -115,6 +118,27 @@ TEST(JavaSqlInputWatermarkTest, WaitsForBothJavaChannelsBeforeAdvancingWatermark
     input.accept(&watermark, &output, 1);
     EXPECT_EQ(output.events, (std::vector<std::string>{"record", "record", "999"}));
     EXPECT_EQ(output.batches.size(), 2);
+    input.close();
+}
+
+TEST(JavaSqlInputWatermarkTest, FlushesRowsBeforeCombiningChannelIdleAndActiveStatus)
+{
+    auto source = std::make_shared<TwoChannelGate>();
+    auto handler = std::make_shared<NoCheckpointHandler>();
+    auto gate = std::make_shared<omnistream::CheckpointedInputGate>(source, handler, nullptr, nullptr);
+    std::vector<long> channels;
+    JavaSqlInput input(gate, channels);
+    OrderedOutput output;
+    auto row = std::unique_ptr<BinaryRowData>(BinaryRowData::createBinaryRowDataWithMem(1));
+    row->setLong(0, 42);
+    StreamRecord record(row.get());
+    input.accept(&record, &output, 0);
+    input.accept(WatermarkStatus::idle(), &output, 0);
+    EXPECT_EQ(output.events, (std::vector<std::string>{"record"}));
+    input.accept(WatermarkStatus::idle(), &output, 1);
+    EXPECT_EQ(output.events, (std::vector<std::string>{"record", "idle"}));
+    input.accept(WatermarkStatus::active(), &output, 0);
+    EXPECT_EQ(output.events, (std::vector<std::string>{"record", "idle", "active"}));
     input.close();
 }
 
