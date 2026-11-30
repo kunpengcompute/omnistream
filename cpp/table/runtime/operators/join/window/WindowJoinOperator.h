@@ -198,6 +198,25 @@ public:
         return this->metrics;
     }
 
+    // 修复菱形继承问题，当前继承结构
+    // WindowJoinOperator
+    // ├─ TableStreamOperator<K>
+    // │  └─ AbstractStreamOperator<K>  *重写CP通知方法
+    // │     └─ StreamOperator          *默认空实现
+    // └─ TwoInputStreamOperator
+    //    └─ StreamOperator             *默认空实现
+    // 当前StreamOperatorFactory创建算子会以TwoInputStreamOperator指针返回
+    // 需要手动重写相关方法调用指定父类的重写方法，否则会调用到空实现
+    void notifyCheckpointComplete(long checkpointId) override
+    {
+        TableStreamOperator<KeyType>::notifyCheckpointComplete(checkpointId);
+    }
+
+    void notifyCheckpointAborted(long checkpointId) override
+    {
+        TableStreamOperator<KeyType>::notifyCheckpointAborted(checkpointId);
+    }
+
 protected:
     TimestampedCollector* collector;
     std::vector<omniruntime::type::DataTypeId> leftTypes;
