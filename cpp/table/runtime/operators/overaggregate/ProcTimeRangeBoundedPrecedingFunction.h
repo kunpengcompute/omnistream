@@ -207,6 +207,13 @@ private:
     BinaryRowData* reuseAggValue = nullptr;        // reusable "aggregate values" row
     JoinedRowData* resultRow = nullptr;            // (input || aggValue) output row
 
+    // 2026-11-26 检视项2（定时器键未析构）: fresh key rows handed to
+    // setCurrentKey before timer registration. The timer service stores raw
+    // key pointers and never frees them; registering them here lets the
+    // destructor release them (timers can fire until teardown, so nothing
+    // shorter-lived than the operator instance is safe).
+    std::vector<RowData*> timerKeyCopies_;
+
     // ---- output collection (batched, TopN-style) ----
     std::vector<RowData*> collectedRows;           // owned materialised input rows
     std::vector<RowData*> collectedAggValues;      // owned per-row aggValue snapshots
