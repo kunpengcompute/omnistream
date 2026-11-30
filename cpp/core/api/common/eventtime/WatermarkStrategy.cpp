@@ -17,9 +17,9 @@ std::shared_ptr<WatermarkStrategy> WatermarkStrategy::ForMonotonousTimestamps()
 }
 
 std::shared_ptr<WatermarkStrategy> WatermarkStrategy::ForBoundedOutOfOrderness(
-    int32_t rowtimeFieldIndex, long maxOutOfOrderness)
+    int32_t rowtimeFieldIndex, long maxOutOfOrderness, bool inclusive)
 {
-    return std::make_shared<BoundedOutOfOrdernessStrategy>(rowtimeFieldIndex, maxOutOfOrderness);
+    return std::make_shared<BoundedOutOfOrdernessStrategy>(rowtimeFieldIndex, maxOutOfOrderness, inclusive);
 }
 
 std::shared_ptr<WatermarkStrategy> WatermarkStrategy::NoWatermarks()

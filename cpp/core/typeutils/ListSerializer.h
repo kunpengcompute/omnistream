@@ -26,20 +26,11 @@ public:
         }
     }
 
-    void* deserialize(DataInputView& source) override
-    {
-        NOT_IMPL_EXCEPTION;
-    }
-    void serialize(void* record, DataOutputSerializer& target) override
-    {
-        NOT_IMPL_EXCEPTION;
-    }
+    void* deserialize(DataInputView& source) override;
+    void serialize(void* record, DataOutputSerializer& target) override;
     void deserialize(Object* buffer, DataInputView& source) override;
     void serialize(Object* buffer, DataOutputSerializer& target) override;
-    BackendDataType getBackendId() const override
-    {
-        return BackendDataType::OBJECT_BK;
-    }
+    BackendDataType getBackendId() const override;
 
     TypeSerializer* getElementSerializer() const
     {

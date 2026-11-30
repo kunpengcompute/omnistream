@@ -650,6 +650,17 @@ void HeapRestoreKVState<K>::writeMapEntry(const std::vector<int8_t>& keyBytes, B
         } else {
             (*kvMap)[uk] = uv;
         }
+    } else if (mapKeyId == BackendDataType::BIGINT_BK && mapValId == BackendDataType::ROW_LIST_BK) {
+        using Map = emhash7::HashMap<int64_t, std::vector<RowData*>*>;
+        auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, Map*>*>(stateInfo_.mainTablePtr);
+        std::unique_ptr<int64_t> key(static_cast<int64_t*>(mapKeySer->deserialize(keyInput)));
+        auto* rows = isMapValNull ? nullptr : static_cast<std::vector<RowData*>*>(mapValSer->deserialize(valInput));
+        auto* map = table->get(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs));
+        if (map == nullptr) {
+            map = new Map();
+            table->put(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs), map);
+        }
+        (*map)[*key] = rows;
     } else if (mapKeyId == BackendDataType::ROW_BK && mapValId == BackendDataType::ROW_LIST_BK) {
         using UK = RowData*;
         using UV = std::vector<RowData*>*;
@@ -736,6 +747,26 @@ void HeapRestoreKVState<K>::writeListEntry(const std::vector<int8_t>& keyBytes, 
         auto* table =
             reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<int64_t>*>*>(stateInfo_.mainTablePtr);
         table->put(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs), vec.release());
+    } else if (elemId == BackendDataType::ROW_BK) {
+        auto rows = std::make_unique<std::vector<RowData*>>();
+        while (valInput.Available() > 0) {
+            auto* row = static_cast<RowData*>(elemSer->deserialize(valInput));
+            rows->push_back(row->copy());
+            if (valInput.Available() > 0) valInput.readByte();
+        }
+        const auto nsType = stateInfo_.namespaceSerializer->getBackendId();
+        if (nsType == BackendDataType::BIGINT_BK) {
+            auto* table =
+                reinterpret_cast<CopyOnWriteStateTable<K, int64_t, std::vector<RowData*>*>*>(stateInfo_.mainTablePtr);
+            table->put(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<int64_t*>(rawNs), rows.release());
+        } else if (nsType == BackendDataType::VOID_NAMESPACE_BK) {
+            auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<RowData*>*>*>(
+                stateInfo_.mainTablePtr);
+            table->put(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs), rows.release());
+        } else {
+            for (auto* row : *rows) delete row;
+            throw std::runtime_error("Unsupported namespace for restored RowData ListState");
+        }
     } else {
         INFO_RELEASE(
             "HeapRestoreKVState: Error: unsupported LIST element type " << static_cast<int>(elemId) << " for state '"

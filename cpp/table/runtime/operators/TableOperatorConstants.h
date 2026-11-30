@@ -13,6 +13,10 @@
 #define FLINK_TNEL_TABLEOPERATORCONSTANTS_H
 #include <string_view>
 namespace omnistream {
+constexpr std::string_view OPERATOR_NAME_ROW_TIME_SORT =
+    "org.apache.flink.table.runtime.operators.sort.RowTimeSortOperator";
+constexpr std::string_view OPERATOR_NAME_PROC_TIME_SORT =
+    "org.apache.flink.table.runtime.operators.sort.ProcTimeSortOperator";
 constexpr std::string_view OPERATOR_NAME_STREAM_CALC = "StreamExecCalc";
 constexpr std::string_view OPERATOR_NAME_STREAM_EXPAND = "StreamExecExpand";
 constexpr std::string_view OPERATOR_NAME_KEYED_PROCESS_OPERATOR =

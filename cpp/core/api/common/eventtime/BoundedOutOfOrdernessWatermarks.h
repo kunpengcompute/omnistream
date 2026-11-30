@@ -15,9 +15,10 @@
 
 class BoundedOutOfOrdernessWatermarks : public WatermarkGenerator {
 public:
-    explicit BoundedOutOfOrdernessWatermarks(long outOfOrdernessMillis)
-        : maxTimestamp(INT64_MIN + outOfOrdernessMillis + 1),
-          outOfOrdernessMillis(outOfOrdernessMillis)
+    explicit BoundedOutOfOrdernessWatermarks(long outOfOrdernessMillis, bool inclusive = false)
+        : maxTimestamp(INT64_MIN + outOfOrdernessMillis + (inclusive ? 0 : 1)),
+          outOfOrdernessMillis(outOfOrdernessMillis),
+          inclusive_(inclusive)
     {
     }
 
@@ -29,7 +30,9 @@ public:
     void OnPeriodicEmit(WatermarkOutput* output) override
     {
         lastEmittedMaxTimestamp_ = maxTimestamp;
-        auto watermark = Watermark(maxTimestamp - outOfOrdernessMillis - 1);
+        // SQL evaluates the watermark expression directly. DataStream bounded
+        // watermarks additionally exclude the current timestamp (Flink's -1).
+        auto watermark = Watermark(maxTimestamp - outOfOrdernessMillis - (inclusive_ ? 0 : 1));
         output->emitWatermark(&watermark);
     }
 
@@ -43,5 +46,6 @@ public:
 private:
     long maxTimestamp;
     const long outOfOrdernessMillis;
+    const bool inclusive_;
     int64_t lastEmittedMaxTimestamp_ = INT64_MIN;
 };

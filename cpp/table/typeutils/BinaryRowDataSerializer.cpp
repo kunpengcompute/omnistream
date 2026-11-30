@@ -10,6 +10,7 @@
  */
 
 #include "BinaryRowDataSerializer.h"
+#include <memory>
 #include "../data/binary/BinarySegmentUtils.h"
 
 BinaryRowDataSerializer::BinaryRowDataSerializer(int numFields) : numFields_(numFields)
@@ -43,27 +44,20 @@ void* BinaryRowDataSerializer::deserialize(DataInputView& source)
         "BinaryRowDataSerializer::deserialize length=" << length << ", SEG_SIZE=" << SEG_SIZE << ", numFields="
                                                        << numFields_ << ", fixedPartSize=" << fixedLengthPartSize_);
 
-    auto bytes = reUse_->getSegment();
-    LOG(" bytes: " << reinterpret_cast<long>(bytes) << " capacity: " << length << " offset : " << 0 << " offset : " << 0
-                   << " length: " << length);
-    if (length > SEG_SIZE) {
-        ERROR_RELEASE(
-            "BinaryRowDataSerializer::deserialize row exceeds fixed buffer"
-            << ", length=" << length << ", SEG_SIZE=" << SEG_SIZE << ", numFields=" << numFields_
-            << ", fixedPartSize=" << fixedLengthPartSize_);
-        throw std::runtime_error(
-            "BinaryRowDataSerializer::deserialize row length " + std::to_string(length) + " exceeds fixed buffer " +
-            std::to_string(SEG_SIZE));
-    }
-    if (length <= 0) {
-        ERROR_RELEASE(
-            "BinaryRowDataSerializer::deserialize invalid row length"
-            << ", length=" << length << ", numFields=" << numFields_ << ", fixedPartSize=" << fixedLengthPartSize_);
+    if (length < fixedLengthPartSize_) {
         throw std::runtime_error("BinaryRowDataSerializer::deserialize invalid row length " + std::to_string(length));
     }
-    source.readFully(bytes, length, 0, length);
-    // PRINT_HEX(bytes, 0, length)
-    reUse_->setSizeInBytes(length);
+    if (length > reUse_->getBufferCapacity()) {
+        // Rows contain variable-length fields and may also have a wide fixed part.
+        // Read successfully before replacing the reusable row's owned buffer.
+        auto bytes = std::make_unique<uint8_t[]>(length);
+        source.readFully(bytes.get(), length, 0, length);
+        delete[] reUse_->getSegment();
+        reUse_->pointTo(bytes.release(), 0, length, length);
+    } else {
+        source.readFully(reUse_->getSegment(), reUse_->getBufferCapacity(), 0, length);
+        reUse_->setSizeInBytes(length);
+    }
 
     return reUse_;
 }

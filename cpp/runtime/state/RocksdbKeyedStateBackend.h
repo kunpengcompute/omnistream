@@ -21,6 +21,7 @@
 #include "AbstractKeyedStateBackend.h"
 #include "InternalKeyContext.h"
 #include "core/typeutils/TypeSerializer.h"
+#include "core/typeutils/ListSerializer.h"
 #include "core/api/common/state/StateDescriptor.h"
 #include "core/api/common/state/ListStateDescriptor.h"
 #include "core/api/common/state/MapStateDescriptor.h"
@@ -243,6 +244,9 @@ public:
                             VoidNamespace,
                             std::shared_ptr<RowData>,
                             std::tuple<int32_t, int32_t>>*>(stateTablePtr);
+                    } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_LIST_BK) {
+                        delete reinterpret_cast<
+                            RocksdbMapStateTable<K, VoidNamespace, int64_t, std::vector<RowData*>*>*>(stateTablePtr);
                     } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
                         delete reinterpret_cast<
                             RocksdbMapStateTable<K, VoidNamespace, RowData*, std::vector<RowData*>*>*>(stateTablePtr);
@@ -322,11 +326,12 @@ public:
             }
             registeredKvStates.clear();
 
-            for (const auto& pair : createdKvState) {
-                auto* state = reinterpret_cast<State*>(pair.second);
+            // State can be a non-primary base in the state interface hierarchy.
+            // Retain the adjusted base pointer instead of reinterpreting uintptr_t.
+            for (State* state : createdStateObjects_) {
                 delete state;
-                state = nullptr;
             }
+            createdStateObjects_.clear();
             createdKvState.clear();
 
             db->Close();
@@ -343,6 +348,8 @@ public:
             delete db;
             db = nullptr;
         }
+        priorityQueueSetFactory_.reset();
+        columnFamilyOptionsFactory_ = {};
         disposed_ = true;
     }
 
@@ -407,6 +414,7 @@ private:
     emhash7::HashMap<std::string, std::tuple<uintptr_t, StateDescriptor*, BackendDataType>> registeredKvStates;
     // pointer to intervalKvState
     emhash7::HashMap<std::string, uintptr_t> createdKvState;
+    std::vector<State*> createdStateObjects_;
     // [FALCON] pointer to intervalKvState that enable falcon cache
     emhash7::HashMap<std::string, uintptr_t> falconKvState;
     // [FALCON] namespace and value type info of each falconKvState
@@ -575,6 +583,9 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSeri
     } else if (keyId == BackendDataType::TIME_WINDOW_BK && valueId == BackendDataType::TIME_WINDOW_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, TimeWindow, TimeWindow>(
             namespaceSerializer, stateDesc);
+    } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_LIST_BK) {
+        return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, std::vector<RowData*>*>(
+            namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, std::vector<RowData*>*>(
             namespaceSerializer, stateDesc);
@@ -665,6 +676,7 @@ RocksdbListState<K, N, V>* RocksdbKeyedStateBackend<K>::createOrUpdateInternalLi
     RocksdbListState<K, N, V>* createdState;
     if (it == createdKvState.end()) {
         createdState = RocksdbListState<K, N, V>::create(stateDesc, stateTable, this->getKeySerializer());
+        createdStateObjects_.push_back(static_cast<State*>(createdState));
     } else {
         createdState = RocksdbListState<K, N, V>::update(
             stateDesc, stateTable, reinterpret_cast<RocksdbListState<K, N, V>*>(it->second));
@@ -682,6 +694,11 @@ RocksdbStateTable<K, N, S>* RocksdbKeyedStateBackend<K>::tryRegisterStateTable(
 {
     auto it = registeredKvStates.find(stateDesc->getName());
     TypeSerializer* newStateSerializer = stateDesc->getStateSerializer();
+    if (stateDesc->getType() == StateDescriptor::Type::LIST) {
+        if (auto* list = dynamic_cast<ListSerializer*>(newStateSerializer)) {
+            newStateSerializer = list->getElementSerializer();
+        }
+    }
     if (it != registeredKvStates.end()) {
         auto stateTable = reinterpret_cast<RocksdbStateTable<K, N, S>*>(std::get<0>(it->second)); // 这里转成Rocksdb
         std::unique_ptr<RegisteredKeyValueStateBackendMetaInfo> restoredKvMetaInfo = stateTable->getMetaInfo();
@@ -744,6 +761,7 @@ RocksdbValueState<K, N, V>* RocksdbKeyedStateBackend<K>::createOrUpdateInternalV
     RocksdbValueState<K, N, V>* createdState;
     if (it == createdKvState.end()) {
         createdState = RocksdbValueState<K, N, V>::create(stateDesc, stateTable, this->getKeySerializer());
+        createdStateObjects_.push_back(static_cast<State*>(createdState));
     } else {
         createdState = RocksdbValueState<K, N, V>::update(
             stateDesc, stateTable, reinterpret_cast<RocksdbValueState<K, N, V>*>(it->second));
@@ -803,6 +821,7 @@ RocksdbMapState<K, N, UK, UV>* RocksdbKeyedStateBackend<K>::createOrUpdateIntern
     RocksdbMapState<K, N, UK, UV>* createdState;
     if (it == createdKvState.end()) {
         createdState = RocksdbMapState<K, N, UK, UV>::create(stateDesc, stateTable, this->getKeySerializer());
+        createdStateObjects_.push_back(static_cast<State*>(createdState));
     } else {
         createdState = RocksdbMapState<K, N, UK, UV>::update(
             stateDesc, stateTable, reinterpret_cast<RocksdbMapState<K, N, UK, UV>*>(it->second));

@@ -99,11 +99,9 @@ public:
         if (taskType == 1) {
             fromOriginal = inputGate->fromOriginal();
             if (fromOriginal) {
-                if (!isStartTimer) {
-                    INFO_RELEASE("Start timer thread");
-                    timer_thread_ = std::thread(&OmniAbstractStreamTaskNetworkInput::timerThread, this);
-                    isStartTimer = true;
-                }
+                // Drain SQL rows on the mailbox thread at buffer/control-event
+                // boundaries. A background emitter can otherwise mutate keyed
+                // state concurrently with timers and checkpoint snapshots.
                 output_ = output;
                 return processForSQLFromOriginal(output);
             } else {
@@ -339,6 +337,9 @@ public:
                 }
             }
 
+            // PollNext can process a checkpoint barrier synchronously. All
+            // records preceding it must already be in the operator's state.
+            emitCurrentBatch(output);
             auto bufferOrEvent = inputGate->PollNext();
             if (bufferOrEvent) {
                 if (bufferOrEvent->isBuffer()) {
@@ -360,7 +361,11 @@ public:
         auto* element =
             reinterpret_cast<StreamElement*>(deserializationDelegate_->getInstance()); // 这里面包装的是BinaryRowData
         if (element->getTag() == StreamElementTag::TAG_WATERMARK) {
+            emitCurrentBatch(output);
             output->emitWatermark(reinterpret_cast<Watermark*>(element));
+        } else if (element->getTag() == StreamElementTag::TAG_STREAM_STATUS) {
+            emitCurrentBatch(output);
+            output->emitWatermarkStatus(reinterpret_cast<WatermarkStatus*>(element));
         } else {
             auto record = reinterpret_cast<StreamRecord*>(element);
             auto row = reinterpret_cast<BinaryRowData*>(record->getValue());
@@ -389,7 +394,7 @@ public:
             auto elapsedMs =
                 std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - batchStartTime).count();
             // 4.If the number of records reaches the maximum capacity is reached
-            if (rowCount >= maxRowCount || elapsedMs >= timeout) {
+            if (rowCount >= maxRowCount || elapsedMs >= timeout || currentRecordDeserializer == nullptr) {
                 LOG("Reach the maximum capacity or timeout, start to generate VectorBatch and send to output");
                 // 3. Convert the rowList to VectorBatch, send to output, and clear the state
                 emitCurrentBatch(output);
