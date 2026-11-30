@@ -32,6 +32,10 @@ constexpr std::string_view OPERATOR_NAME_WINDOW_RIGHT_OUTER_JOIN =
     "org.apache.flink.table.runtime.operators.join.window.WindowJoinOperator.RightOuterJoinOperator";
 constexpr std::string_view OPERATOR_NAME_WINDOW_FULL_OUTER_JOIN =
     "org.apache.flink.table.runtime.operators.join.window.WindowJoinOperator.FullOuterJoinOperator";
+constexpr std::string_view OPERATOR_NAME_TEMPORAL_ROWTIME_JOIN =
+    "org.apache.flink.table.runtime.operators.join.temporal.TemporalRowTimeJoinOperator";
+constexpr std::string_view OPERATOR_NAME_TEMPORAL_PROCTIME_JOIN =
+    "org.apache.flink.table.runtime.operators.join.temporal.TemporalProcessTimeJoinOperator";
 constexpr std::string_view OPERATOR_NAME_PROCESS_OPERATOR = "org.apache.flink.streaming.api.operators.ProcessOperator";
 constexpr std::string_view OPERATOR_NAME_COLLECT_SINK =
     "org.apache.flink.streaming.api.operators.collect.CollectSinkOperator";

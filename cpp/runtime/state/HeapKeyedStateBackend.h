@@ -157,17 +157,23 @@ public:
                         reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, int64_t>*>*>(
                             stateTablePtr);
                     delete stateTable;
+                } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_BK) {
+                    auto stateTable = reinterpret_cast<
+                        CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<int64_t, RowData*>*>*>(stateTablePtr);
+                    delete stateTable;
                 } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
                     if (nsId == BackendDataType::BIGINT_BK) {
                         // Window rank "window_rank": MapState<RowData, List<RowData>>
                         // partitioned by the window-end namespace.
-                        auto stateTable = reinterpret_cast<CopyOnWriteStateTable<
-                            K, int64_t, emhash7::HashMap<RowData*, std::vector<RowData*>*>*>*>(stateTablePtr);
+                        auto stateTable = reinterpret_cast<
+                            CopyOnWriteStateTable<K, int64_t, emhash7::HashMap<RowData*, std::vector<RowData*>*>*>*>(
+                            stateTablePtr);
                         delete stateTable;
                     } else {
-                        auto stateTable = reinterpret_cast<
-                            CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<RowData*, std::vector<RowData*>*>*>*>(
-                            stateTablePtr);
+                        auto stateTable = reinterpret_cast<CopyOnWriteStateTable<
+                            K,
+                            VoidNamespace,
+                            emhash7::HashMap<RowData*, std::vector<RowData*>*>*>*>(stateTablePtr);
                         delete stateTable;
                     }
                 } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
@@ -229,7 +235,8 @@ public:
                     }
                 } else if (dataId == BackendDataType::ROW_LIST_BK) {
                     auto stateTable =
-                        reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<RowData*>*>*>(stateTablePtr);
+                        reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, std::vector<RowData*>*>*>(
+                            stateTablePtr);
                     delete stateTable;
                 } else if (dataId == BackendDataType::SET_LONG) {
                     auto stateTable =
@@ -502,8 +509,8 @@ uintptr_t HeapKeyedStateBackend<K>::createOrUpdateInternalState(
             // Window rank: MapState<RowData sortKey, List<RowData>> partitioned by the
             // window-end namespace (LongSerializer), mirroring Flink's
             // WindowMapState<Long, List<RowData>> in WindowRankProcessor.
-            if (namespaceSerializer->getBackendId() == BackendDataType::BIGINT_BK &&
-                keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
+            if (namespaceSerializer->getBackendId() == BackendDataType::BIGINT_BK && keyId == BackendDataType::ROW_BK &&
+                valueId == BackendDataType::ROW_LIST_BK) {
                 return (uintptr_t)createOrUpdateInternalMapState<int64_t, RowData*, std::vector<RowData*>*>(
                     namespaceSerializer, stateDesc);
             }
@@ -515,6 +522,9 @@ uintptr_t HeapKeyedStateBackend<K>::createOrUpdateInternalState(
                 namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::BIGINT_BK) {
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, int64_t>(
+                namespaceSerializer, stateDesc);
+        } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_BK) {
+            return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, RowData*>(
                 namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::INT_BK) {
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::string, int32_t>(
