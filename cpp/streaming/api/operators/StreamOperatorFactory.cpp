@@ -24,9 +24,11 @@
 #include "StreamFilter.h"
 #include "StreamGroupedReduceOperator.h"
 #include "table/runtime/operators/aggregate/GroupAggFunction.h"
+#include "table/runtime/operators/aggregate/GroupTableAggregateFunction.h"
 #include "table/runtime/operators/deduplicate/RowTimeDeduplicateFunction.h"
 #include "table/runtime/operators/deduplicate/window/RowTimeWindowDeduplicateProcessor.h"
 #include "table/runtime/operators/misc/DropUpdateBeforeOperator.h"
+#include "table/runtime/operators/deduplicate/ProcTimeDeduplicateKeepFirstRowFunction.h"
 #include "table/runtime/operators/deduplicate/ProcTimeDeduplicateKeepLastRowFunction.h"
 #include "streaming/api/operators/KeyedProcessOperator.h"
 #include "table/runtime/operators/join/stream/StreamingJoinOperator.h"
@@ -50,14 +52,18 @@
 #include "table/runtime/operators/rank/AppendOnlyTopNFunction.h"
 #include "table/runtime/operators/rank/RetractableTopNFunction.h"
 #include "table/runtime/operators/overaggregate/ProcTimeUnboundedPrecedingFunction.h"
+#include "table/runtime/operators/overaggregate/ProcTimeRowsBoundedPrecedingFunction.h"
 #include "table/runtime/operators/window/processor/AbstractWindowAggProcessor.h"
 #include "table/runtime/operators/window/SlicingWindowOperator.h"
+#include "table/runtime/operators/window/processor/WindowRankProcessor.h"
 #include "table/runtime/operators/rank/FastTop1Function.h"
 #include "table/runtime/operators/rank/UpdatableTopNFunction.h"
 #include "table/runtime/operators/join/window/InnerJoinOperator.h"
 #include "table/runtime/operators/join/window/LeftOuterJoinOperator.h"
 #include "table/runtime/operators/join/window/RightOuterJoinOperator.h"
 #include "table/runtime/operators/join/window/FullOuterJoinOperator.h"
+#include "table/runtime/operators/join/temporal/TemporalRowTimeJoinOperator.h"
+#include "table/runtime/operators/join/temporal/TemporalProcessTimeJoinOperator.h"
 #include "runtime/operators/window/AggregateWindowOperator.h"
 #include "runtime/operators/window/tvf/WindowTableFunctionOperator.h"
 #include "table/runtime/operators/sink/SinkUpsertMaterializer.h"
@@ -104,6 +110,102 @@ RankProcessFunction* CreateRankFunction(const nlohmann::json& description)
     return nullptr;
 }
 
+enum class ProcTimeDedupKind {
+    None,
+    KeepFirst,
+    KeepLast,
+    RowTime
+};
+
+// a158e28b / 008259ae: EXPLAIN 名 Deduplicate(...) + isRowtime/keepLastRow。
+// 当前分支另外用 processFunction 区分 ChangelogNormalize 与 proc-time Keep-Last。
+// keepLastRow 缺省 true，避免没写字段时被当成 Keep-First。
+ProcTimeDedupKind ClassifyDeduplicate(const nlohmann::json& description, const std::string& name)
+{
+    const auto processFunction = description.value("processFunction", "");
+    if (processFunction == "ProcTimeDeduplicateKeepFirstRowFunction") {
+        return ProcTimeDedupKind::KeepFirst;
+    }
+    if (processFunction == "ProcTimeDeduplicateKeepLastRowFunction") {
+        return ProcTimeDedupKind::KeepLast;
+    }
+    const bool namedDedup = !name.empty() && name[0] == 'D';
+    const bool isRowtime = description.value("isRowtime", false);
+    if (!namedDedup && !isRowtime) {
+        return ProcTimeDedupKind::None;
+    }
+    if (isRowtime) {
+        return ProcTimeDedupKind::RowTime;
+    }
+    return description.value("keepLastRow", true) ? ProcTimeDedupKind::KeepLast : ProcTimeDedupKind::KeepFirst;
+}
+
+StreamOperator* CreateDeduplicateOp(
+    ProcTimeDedupKind kind,
+    const nlohmann::json& description,
+    WatermarkGaugeExposingOutput* chainOutput,
+    std::shared_ptr<omnistream::OmniStreamTask> task)
+{
+    if (kind == ProcTimeDedupKind::None) {
+        return nullptr;
+    }
+    if (kind == ProcTimeDedupKind::KeepFirst) {
+        auto* function = new ProcTimeDeduplicateKeepFirstRowFunction(description);
+        auto* op = new KeyedProcessOperator(function, chainOutput, description);
+        if (task) {
+            op->setup(std::move(task));
+        } else {
+            op->setup();
+        }
+        op->setDescription(description);
+        op->setFlinkSavepointUnsupported(
+            "ProcTimeDeduplicateKeepFirstRowFunction uses a seen-flag state, "
+            "not compatible with RowTime DeduplicateAdaptor");
+        LOG("Routed proc-time Deduplicate -> ProcTimeDeduplicateKeepFirstRowFunction");
+        return static_cast<OneInputStreamOperator*>(op);
+    }
+    if (kind == ProcTimeDedupKind::KeepLast) {
+        nlohmann::json desc = description;
+        // EXPLAIN 名 Deduplicate(keep=[LastRow]) 没有 processFunction。那是 append-only
+        // proc-time 去重，对应 Flink processLastRowOnProcTime（inputInsertOnly=true）。
+        // processFunction 显式为 KeepLast 时保留 JSON 里的 inputInsertOnly，ChangelogNormalize 为 false。
+        if (description.value("processFunction", "") != "ProcTimeDeduplicateKeepLastRowFunction" &&
+            !desc.contains("inputInsertOnly")) {
+            desc["inputInsertOnly"] = true;
+        }
+        const bool inputInsertOnly = desc.value("inputInsertOnly", false);
+        auto* function = new ProcTimeDeduplicateKeepLastRowFunction(desc);
+        auto* op = new KeyedProcessOperator(function, chainOutput, desc);
+        if (task) {
+            op->setup(std::move(task));
+        } else {
+            op->setup();
+        }
+        op->setDescription(desc);
+        // ChangelogNormalize 与 append-only proc-time Deduplicate 复用同一 Function，
+        // 仅以 inputInsertOnly 区分。
+        if (inputInsertOnly) {
+            op->setFlinkSavepointUnsupported("proc-time Deduplicate savepoints are unsupported");
+            LOG("Routed ProcTimeDeduplicateKeepLastRowFunction -> proc-time Deduplicate (inputInsertOnly=true)");
+        } else {
+            op->setFlinkSavepointUnsupported("ChangelogNormalize savepoints are unsupported");
+            LOG("Routed ProcTimeDeduplicateKeepLastRowFunction -> ChangelogNormalize (inputInsertOnly=false)");
+        }
+        return static_cast<OneInputStreamOperator*>(op);
+    }
+    auto* func = new RowTimeDeduplicateFunction(description);
+    auto* op = new KeyedProcessOperator(func, chainOutput, description);
+    if (task) {
+        op->setup(std::move(task));
+    } else {
+        op->setup();
+    }
+    op->setDescription(description);
+    op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::DeduplicateAdaptor);
+    LOG("Routed Deduplicate -> RowTimeDeduplicateFunction");
+    return static_cast<OneInputStreamOperator*>(op);
+}
+
 template <typename OperatorT>
 void ConfigureRankSavepoint(OperatorT* op, const nlohmann::json& description)
 {
@@ -131,7 +233,6 @@ void ConfigureRankSavepoint(OperatorT* op, const nlohmann::json& description)
         op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
     }
 }
-
 
 template <typename OperatorT>
 void configureSavepoint(
@@ -205,13 +306,22 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         watermarkAssignerOperator->setup();
         return static_cast<OneInputStreamOperator*>(watermarkAssignerOperator);
     } else if (uniqueName == OPERATOR_NAME_KEYED_PROCESS_OPERATOR) {
-        if (opConfig.getDescription().value("isRowtime", false) ||
-            (!opConfig.getName().empty() && opConfig.getName()[0] == 'D')) {
-            RowTimeDeduplicateFunction* func = new RowTimeDeduplicateFunction(opConfig.getDescription());
+        if (auto* dedup = CreateDeduplicateOp(
+                ClassifyDeduplicate(opConfig.getDescription(), opConfig.getName()),
+                opConfig.getDescription(),
+                chainOutput,
+                nullptr)) {
+            return dedup;
+        } else if (
+            opConfig.getDescription().contains("processFunction") &&
+            opConfig.getDescription()["processFunction"] == "GroupTableAggregateFunction") {
+            GroupTableAggregateFunction* func = new GroupTableAggregateFunction(0l, opConfig.getDescription());
             auto* op = new KeyedProcessOperator(func, chainOutput, opConfig.getDescription());
             op->setup();
+            op->setDescription(opConfig.getDescription());
+            op->setFlinkSavepointUnsupported(
+                "GroupTableAggregateFunction v1: savepoint restore from Flink-native format is not supported yet");
             LOG("Operator KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
-
             return static_cast<OneInputStreamOperator*>(op);
         } else if (
             opConfig.getDescription().contains("processFunction") &&
@@ -229,6 +339,22 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
                 "existing savepoint adaptor");
             op->setDescription(opConfig.getDescription());
             LOG("Operator KeyedProcessOperator (over) address  " + std::to_string(reinterpret_cast<long>(op)));
+            return static_cast<OneInputStreamOperator*>(op);
+        } else if (
+            opConfig.getDescription().contains("processFunction") &&
+            opConfig.getDescription()["processFunction"] == "ProcTimeRowsBoundedPrecedingFunction") {
+            // OmniStream native OverAggregate v1 ROWS-bounded variant (unit-test
+            // path). Same dispatch marker scheme as the unbounded branch above.
+            ProcTimeRowsBoundedPrecedingFunction* func =
+                new ProcTimeRowsBoundedPrecedingFunction(0l, opConfig.getDescription());
+            auto* op = new KeyedProcessOperator(func, chainOutput, opConfig.getDescription());
+            op->setup();
+            op->setFlinkSavepointUnsupported(
+                "OverAggregate (ProcTimeRowsBoundedPreceding) native state is not convertible by any "
+                "existing savepoint adaptor");
+            op->setDescription(opConfig.getDescription());
+            LOG("Operator KeyedProcessOperator (over-rows-bounded) address  " +
+                std::to_string(reinterpret_cast<long>(op)));
             return static_cast<OneInputStreamOperator*>(op);
         } else if (RankProcessFunction* rankFunc = CreateRankFunction(opConfig.getDescription())) {
             auto* op = new KeyedProcessOperator(rankFunc, chainOutput, opConfig.getDescription());
@@ -293,6 +419,17 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
             op->setDescription(description);
             op->setFlinkSavepointUnsupported("WindowDeduplicate cross-engine savepoint is not supported");
             return static_cast<OneInputStreamOperator*>(op.release());
+        } else if (description.contains("isWindowRank") && description["isWindowRank"].get<bool>()) {
+            // Window TVF Top-N shares the SlicingWindowOperator TDD id with window
+            // aggregation; the adapter overlay marks it with isWindowRank.
+            auto processor = std::make_unique<WindowRankProcessor>(description, chainOutput);
+            auto* op = new SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>(std::move(processor), description);
+            op->setup();
+            op->setFlinkSavepointUnsupported(
+                "WindowRank native 'window_rank' MapState<RowData, List<RowData>> serialization is not "
+                "byte-compatible with the Flink state layout");
+            LOG("Operator SlicingWindowOperator (window-rank) address  " + std::to_string(reinterpret_cast<long>(op)));
+            return static_cast<OneInputStreamOperator*>(op);
         }
         auto processor = std::make_unique<AbstractWindowAggProcessor>(description, chainOutput);
         auto* op = new SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>(std::move(processor), description);
@@ -320,6 +457,19 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
         LOG("Operator WindowTableFunctionOperator address " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<OneInputStreamOperator*>(op);
+    } else if (uniqueName == OPERATOR_NAME_TEMPORAL_ROWTIME_JOIN) {
+        auto* op = new TemporalRowTimeJoinOperator<std::shared_ptr<RowData>>(opConfig.getDescription(), chainOutput);
+        op->setProcessingTimeService(new SystemProcessingTimeService());
+        op->setup();
+        op->setFlinkSavepointUnsupported("Temporal row-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
+    } else if (uniqueName == OPERATOR_NAME_TEMPORAL_PROCTIME_JOIN) {
+        auto* op =
+            new TemporalProcessTimeJoinOperator<std::shared_ptr<RowData>>(opConfig.getDescription(), chainOutput);
+        op->setProcessingTimeService(new SystemProcessingTimeService());
+        op->setup();
+        op->setFlinkSavepointUnsupported("Temporal process-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
     } else if (
         uniqueName == OPERATOR_NAME_WINDOW_INNER_JOIN || uniqueName == OPERATOR_NAME_WINDOW_LEFT_OUTER_JOIN ||
         uniqueName == OPERATOR_NAME_WINDOW_RIGHT_OUTER_JOIN || uniqueName == OPERATOR_NAME_WINDOW_FULL_OUTER_JOIN) {
@@ -405,6 +555,20 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         return CreateProcessOp(opDesc, chainOutput, task);
     } else if (operatorID == OPERATOR_NAME_CONSTRAINTENFORCER) {
         return CreateConstraintEnforcerOp(opDesc, chainOutput, task);
+    } else if (operatorID == OPERATOR_NAME_TEMPORAL_ROWTIME_JOIN) {
+        auto description = nlohmann::json::parse(opDesc.getDescription());
+        auto* op = new TemporalRowTimeJoinOperator<std::shared_ptr<RowData>>(description, chainOutput);
+        op->setProcessingTimeService(task->createProcessingTimeService());
+        op->setup(std::move(task));
+        op->setFlinkSavepointUnsupported("Temporal row-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
+    } else if (operatorID == OPERATOR_NAME_TEMPORAL_PROCTIME_JOIN) {
+        auto description = nlohmann::json::parse(opDesc.getDescription());
+        auto* op = new TemporalProcessTimeJoinOperator<std::shared_ptr<RowData>>(description, chainOutput);
+        op->setProcessingTimeService(task->createProcessingTimeService());
+        op->setup(std::move(task));
+        op->setFlinkSavepointUnsupported("Temporal process-time join savepoint compatibility is not implemented");
+        return static_cast<TwoInputStreamOperator*>(op);
     } else if (
         operatorID == OPERATOR_NAME_WINDOW_INNER_JOIN || operatorID == OPERATOR_NAME_WINDOW_LEFT_OUTER_JOIN ||
         operatorID == OPERATOR_NAME_WINDOW_RIGHT_OUTER_JOIN || operatorID == OPERATOR_NAME_WINDOW_FULL_OUTER_JOIN) {
@@ -516,14 +680,28 @@ StreamOperator* StreamOperatorFactory::CreateGlobalWindowAggOp(
         op->setFlinkSavepointUnsupported("WindowDeduplicate cross-engine savepoint is not supported");
         return static_cast<OneInputStreamOperator*>(op.release());
     }
+    auto processingTimeService = task->createProcessingTimeService();
+    if (opDescriptionJSON.contains("isWindowRank") && opDescriptionJSON["isWindowRank"].get<bool>()) {
+        // Window TVF Top-N shares the SlicingWindowOperator TDD id with window
+        // aggregation; the adapter overlay marks it with isWindowRank.
+        auto processor = std::make_unique<WindowRankProcessor>(opDescriptionJSON, chainOutput);
+        auto* op =
+            new SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>(std::move(processor), opDescriptionJSON);
+        op->setProcessingTimeService(processingTimeService);
+        op->setup(std::move(task));
+        op->setFlinkSavepointUnsupported(
+            "WindowRank native 'window_rank' MapState<RowData, List<RowData>> serialization is not "
+            "byte-compatible with the Flink state layout");
+        LOG("Operator SlicingWindowOperator (window-rank) address  " + std::to_string(reinterpret_cast<long>(op)));
+        return static_cast<OneInputStreamOperator*>(op);
+    }
     auto processor = std::make_unique<AbstractWindowAggProcessor>(opDescriptionJSON, chainOutput);
     auto* op = new SlicingWindowOperator<std::shared_ptr<RowData>, int64_t>(std::move(processor), opDescriptionJSON);
-    auto processingTimeService = task->createProcessingTimeService();
     op->setProcessingTimeService(processingTimeService);
     op->setup(std::move(task));
     configureSavepoint(
         op, "SlicingWindowAgg", opDescriptionJSON, WindowAggSavepointCompatibility::forSlicing(opDescriptionJSON));
-    LOG("Operator SlicingWindowOperator address " + std::to_string(reinterpret_cast<long>(op)));
+    LOG("Operator SlicingWindowOperator address  " + std::to_string(reinterpret_cast<long>(op)));
     return static_cast<OneInputStreamOperator*>(op);
 }
 
@@ -569,42 +747,31 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
     auto description = opConfig.getDescription();
     nlohmann::json opDescriptionJSON = nlohmann::json::parse(description);
 
-    if (opDescriptionJSON.value("processFunction", "") == "ProcTimeDeduplicateKeepLastRowFunction") {
-        const bool inputInsertOnly = opDescriptionJSON.value("inputInsertOnly", false);
-        auto* function = new ProcTimeDeduplicateKeepLastRowFunction(opDescriptionJSON);
-        auto* op = new KeyedProcessOperator(function, chainOutput, opDescriptionJSON);
-        op->setup(std::move(task));
-        op->setDescription(opDescriptionJSON);
-        // 路由隔离：ChangelogNormalize 与 append-only proc-time Deduplicate 在 Flink 中复用同一
-        // ProcTimeDeduplicateKeepLastRowFunction，仅以 inputInsertOnly 区分。这里据该标志分离，
-        // 避免仅按函数名路由把 Deduplicate 误当 ChangelogNormalize。
-        if (inputInsertOnly) {
-            op->setFlinkSavepointUnsupported("proc-time Deduplicate savepoints are unsupported");
-            LOG("Routed ProcTimeDeduplicateKeepLastRowFunction -> proc-time Deduplicate (inputInsertOnly=true)");
-        } else {
-            op->setFlinkSavepointUnsupported("ChangelogNormalize savepoints are unsupported");
-            LOG("Routed ProcTimeDeduplicateKeepLastRowFunction -> ChangelogNormalize (inputInsertOnly=false)");
-        }
-        return static_cast<OneInputStreamOperator*>(op);
-    }
-    if (opDescriptionJSON.value("isRowtime", false) ||
-        (!opConfig.getName().empty() && opConfig.getName()[0] == 'D')) {
-        LOG("Deduplicate description: " << opConfig.getDescription());
-        RowTimeDeduplicateFunction* func = new RowTimeDeduplicateFunction(opDescriptionJSON);
-        LOG("Deduplicate2");
-        auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
-        LOG("Deduplicate3");
-        op->setup(std::move(task));
-        op->setDescription(opDescriptionJSON);
-        op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::DeduplicateAdaptor);
-        LOG("Operator KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
-        return static_cast<OneInputStreamOperator*>(op);
+    const auto dedupKind = ClassifyDeduplicate(opDescriptionJSON, opConfig.getName());
+    if (dedupKind != ProcTimeDedupKind::None) {
+        return CreateDeduplicateOp(dedupKind, opDescriptionJSON, chainOutput, std::move(task));
     } else if (RankProcessFunction* rankFunc = CreateRankFunction(opDescriptionJSON)) {
         LOG("Rank processFunction description: " << opConfig.getDescription());
         auto* op = new KeyedProcessOperator(rankFunc, chainOutput, opDescriptionJSON);
         op->setup(std::move(task));
         ConfigureRankSavepoint(op, opDescriptionJSON);
         LOG("Operator Rank KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
+        return static_cast<OneInputStreamOperator*>(op);
+    } else if (
+        opDescriptionJSON.contains("processFunction") &&
+        opDescriptionJSON["processFunction"] == "GroupTableAggregateFunction") {
+        // Table aggregate (Top2 whitelist point-name dispatch). Scheme A, Flink state
+        // parity: all persistent state is the operator's accState ValueState<RowData>
+        // [first, second] -- the same shape the Flink codegen Top2 handler persists.
+        // Savepoint adaptor wiring stays marked unsupported pending the team's
+        // savepoint-adaptor review (the state shape itself is engine-compatible).
+        GroupTableAggregateFunction* func = new GroupTableAggregateFunction(0l, opDescriptionJSON);
+        auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
+        op->setup(std::move(task));
+        op->setFlinkSavepointUnsupported(
+            "GroupTableAggregateFunction v1: savepoint restore from Flink-native format is not supported yet");
+        op->setDescription(opDescriptionJSON);
+        LOG("Operator KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<OneInputStreamOperator*>(op);
     } else if (
         opDescriptionJSON.contains("processFunction") &&
@@ -637,13 +804,32 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         // SP-INTEROP: no savepoint adaptor converts the "data-state-with-update" MapState
         // yet; the native wire format matches Flink's Tuple2<RowData,Integer> serializer
         // but the savepoint conversion path is unaudited.
+        op->setFlinkSavepointUnsupported("UpdatableTopN state is not convertible by any existing savepoint adaptor");
+        op->setDescription(opDescriptionJSON);
+        LOG("Operator KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
+        return static_cast<OneInputStreamOperator*>(op);
+    } else if (
+        opDescriptionJSON.contains("processFunction") &&
+        opDescriptionJSON["processFunction"] == "ProcTimeRowsBoundedPrecedingFunction") {
+        // OmniStream native OverAggregate v1 ROWS-bounded variant:
+        // processing-time ROWS BETWEEN <n> PRECEDING AND CURRENT ROW. The
+        // description is emitted by the OmniAdaptor StreamExecOverAggregate
+        // patch only for whitelisted plans (precedingOffset > 0, SUM/COUNT/
+        // MAX/MIN); everything else stays on the Java path.
+        LOG("ProcTimeRowsBoundedPrecedingFunction description: " << opConfig.getDescription());
+        ProcTimeRowsBoundedPrecedingFunction* func = new ProcTimeRowsBoundedPrecedingFunction(0l, opDescriptionJSON);
+        auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
+        op->setup(std::move(task));
+        // SP-INTEROP: no savepoint adaptor converts the over-aggregate state yet.
         op->setFlinkSavepointUnsupported(
-            "UpdatableTopN state is not convertible by any existing savepoint adaptor");
+            "OverAggregate (ProcTimeRowsBoundedPreceding) native state is not convertible by any "
+            "existing savepoint adaptor");
         op->setDescription(opDescriptionJSON);
         LOG("Operator KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<OneInputStreamOperator*>(op);
     } else {
-        LOG("KeyedProcessOperator has no matching processFunction/isRowtime; falling back to GroupAggFunction. description: "
+        LOG("KeyedProcessOperator has no matching processFunction/isRowtime; falling back to GroupAggFunction. "
+            "description: "
             << opConfig.getDescription());
         GroupAggFunction* func = new GroupAggFunction(0l, opDescriptionJSON);
         auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
@@ -982,8 +1168,7 @@ StreamOperator* StreamOperatorFactory::CreateFilterOp(
             dropUpdateBeforeOp->setup(std::move(task));
             // DropUpdateBefore is stateless: the Omni native format is already Flink-compatible.
             dropUpdateBeforeOp->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
-            LOG(
-                "Operator DropUpdateBeforeOperator address " +
+            LOG("Operator DropUpdateBeforeOperator address " +
                 std::to_string(reinterpret_cast<long>(dropUpdateBeforeOp)));
             return static_cast<OneInputStreamOperator*>(dropUpdateBeforeOp);
         }

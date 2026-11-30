@@ -641,6 +641,9 @@ uintptr_t BssKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSerializ
     } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::BIGINT_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, int64_t>(
             namespaceSerializer, stateDesc);
+    } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_BK) {
+        return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, RowData*>(
+            namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::INT_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::string, int32_t>(
             namespaceSerializer, stateDesc);

@@ -85,6 +85,7 @@ public:
     ~RocksdbKeyedStateBackend() override
     {
         RocksdbKeyedStateBackend<K>::dispose();
+        this->keySerializer = nullptr;
     };
 
     RocksdbKeyedStateBackend(
@@ -209,6 +210,9 @@ public:
                     } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::BIGINT_BK) {
                         delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, int64_t, int64_t>*>(
                             stateTablePtr);
+                    } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_BK) {
+                        delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, int64_t, RowData*>*>(
+                            stateTablePtr);
                     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::INT_BK) {
                         delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, std::string, int32_t>*>(
                             stateTablePtr);
@@ -287,7 +291,8 @@ public:
                     } else if (dataId == BackendDataType::SORTED_MAP_BK) {
                         delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, SortedMapValue*>*>(stateTablePtr);
                     } else if (dataId == BackendDataType::SET_LONG) {
-                        delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, std::vector<long>*>*>(stateTablePtr);
+                        delete reinterpret_cast<RocksdbStateTable<K, VoidNamespace, std::vector<long>*>*>(
+                            stateTablePtr);
                     } else {
                         GErrorLog("Unhandled VALUE state type in dispose: dataId=" + std::to_string((int)dataId));
                     }
@@ -485,8 +490,7 @@ void RocksdbKeyedStateBackend<K>::flushFalconCacheBeforeCheckpoint()
             }
         } else if (dataId == BackendDataType::ROW_LIST_BK) {
             // ValueState<List<RowData>> (e.g. SinkUpsertMaterializer "values")
-            auto* state =
-                reinterpret_cast<RocksdbValueState<K, VoidNamespace, std::vector<RowData*>*>*>(entry.second);
+            auto* state = reinterpret_cast<RocksdbValueState<K, VoidNamespace, std::vector<RowData*>*>*>(entry.second);
             if (state != nullptr && state->stateCache != nullptr) {
                 state->stateCache->flush();
                 state->stateCache->clearAll();
@@ -524,6 +528,14 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSeri
 
     // Currently only StreamingJoinOperator with BinaryRow uses MapState. It's namespace is VoidNamespace
     if (namespaceSerializer->getBackendId() != BackendDataType::VOID_NAMESPACE_BK) {
+        // Window rank: MapState<RowData sortKey, List<RowData>> partitioned by the
+        // window-end namespace (LongSerializer), mirroring Flink's
+        // WindowMapState<Long, List<RowData>> in WindowRankProcessor.
+        if (namespaceSerializer->getBackendId() == BackendDataType::BIGINT_BK && keyId == BackendDataType::ROW_BK &&
+            valueId == BackendDataType::ROW_LIST_BK) {
+            return (uintptr_t)createOrUpdateInternalMapState<int64_t, RowData*, std::vector<RowData*>*>(
+                namespaceSerializer, stateDesc);
+        }
         NOT_IMPL_EXCEPTION;
     }
     // <N, UK, UV>
@@ -532,6 +544,9 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSeri
             namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::BIGINT_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, int64_t>(
+            namespaceSerializer, stateDesc);
+    } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::ROW_BK) {
+        return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, RowData*>(
             namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::INT_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::string, int32_t>(

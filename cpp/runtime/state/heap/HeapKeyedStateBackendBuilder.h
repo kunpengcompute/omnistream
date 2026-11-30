@@ -738,6 +738,9 @@ void HeapKeyedStateBackendBuilder<K>::restoreEntryToHeap(
             (mapKeyId == BackendDataType::EXTERNAL_BIGINT_BK && mapValId == BackendDataType::EXTERNAL_BIGINT_BK)) {
             addMapEntryToStateTable<int64_t, int64_t>(
                 backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
+        } else if (mapKeyId == BackendDataType::BIGINT_BK && mapValId == BackendDataType::ROW_BK) {
+            addMapEntryToStateTable<int64_t, RowData*>(
+                backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
         } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::INT_BK) {
             addMapEntryToStateTable<std::string, int>(
                 backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
