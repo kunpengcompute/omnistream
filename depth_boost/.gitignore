@@ -1,0 +1,4 @@
+/build/
+/dist/
+/java/target/
+/java/dependency-reduced-pom.xml
