@@ -183,9 +183,12 @@ inline std::string formatTimestamp(int64_t millis, int32_t precision)
         THROW_RUNTIME_ERROR("CSV timestamp out of representable range: millis=" << millis);
     }
     char buffer[32];
-    size_t len = strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", tmp);
-    if (len == 0) {
-        THROW_RUNTIME_ERROR("CSV timestamp strftime failed for millis=" << millis);
+    const int year = tmp->tm_year + 1900;
+    const char* sign = year < 0 ? "-" : (year > 9999 ? "+" : "");
+    int len = snprintf(buffer, sizeof(buffer), "%s%04d-%02d-%02d %02d:%02d:%02d",
+        sign, year < 0 ? -year : year, tmp->tm_mon + 1, tmp->tm_mday, tmp->tm_hour, tmp->tm_min, tmp->tm_sec);
+    if (len < 0 || static_cast<size_t>(len) >= sizeof(buffer)) {
+        THROW_RUNTIME_ERROR("CSV timestamp format failed for millis=" << millis);
     }
     std::string out(buffer, len);
 
