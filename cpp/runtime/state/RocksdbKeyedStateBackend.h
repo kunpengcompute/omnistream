@@ -41,6 +41,7 @@
 #include "table/typeutils/SortedMapValue.h"
 #include "table/typeutils/RowDataIntPairSerializer.h"
 #include "table/runtime/operators/window/TimeWindow.h"
+#include "table/runtime/operators/join/interval/IntervalJoinCache.h"
 #include "RocksDBConfigurableOptions.h"
 
 #include "rocksdb/db.h"
@@ -253,6 +254,13 @@ public:
                     } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
                         delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, RowData*, RowDataIntPair*>*>(
                             stateTablePtr);
+                    } else if (
+                        keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
+                        delete reinterpret_cast<RocksdbMapStateTable<
+                            K,
+                            VoidNamespace,
+                            int64_t,
+                            std::shared_ptr<IntervalJoinCache>>*>(stateTablePtr);
                     } else if (
                         (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::BIGINT_BK) ||
                         (keyId == BackendDataType::OBJECT_BK && valueId == BackendDataType::POJO_BK) ||
@@ -592,6 +600,9 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSeri
     } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
         // UpdatableTopNFunction's "data-state-with-update": MapState<rowKey, RowDataIntPair>.
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, RowDataIntPair*>(
+            namespaceSerializer, stateDesc);
+    } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
+        return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, std::shared_ptr<IntervalJoinCache>>(
             namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::BIGINT_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, Object*, Object*>(

@@ -628,6 +628,14 @@ private:
                         mapValSer->serialize(const_cast<UV>(pair.second), outputSerializer);
                     }
                 }
+            } else if constexpr (is_shared_ptr_v<UV>) {
+                // shared_ptr values are serialized from the pointee, mirroring the pointer path.
+                if (!pair.second) {
+                    outputSerializer.writeBoolean(true);
+                } else {
+                    outputSerializer.writeBoolean(false);
+                    mapValSer->serialize(pair.second.get(), outputSerializer);
+                }
             } else {
                 outputSerializer.writeBoolean(false);
                 UV mv = pair.second;

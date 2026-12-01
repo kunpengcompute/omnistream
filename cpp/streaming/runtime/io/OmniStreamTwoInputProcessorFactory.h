@@ -216,6 +216,11 @@ private:
         void emitWatermarkStatus(WatermarkStatus* watermarkStatus) override
         {
             LOG(">>>> OmniStreamTaskNetworkOutput.emitWatermarkStatus");
+            if (inputIndex == 0) {
+                streamOperator->ProcessWatermarkStatus1(watermarkStatus);
+            } else {
+                streamOperator->ProcessWatermarkStatus2(watermarkStatus);
+            }
         }
 
         ~OmniStreamTaskNetworkOutPut() override = default;

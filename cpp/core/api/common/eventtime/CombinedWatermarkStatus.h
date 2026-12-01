@@ -7,6 +7,7 @@
 #include <vector>
 #include <limits>
 #include <cstdint>
+#include <cstddef>
 #include <stdexcept>
 #include <algorithm>
 #include "core/include/common.h"
@@ -58,6 +59,21 @@ public:
     bool Remove(PartialWatermark* o);
 
     bool UpdateCombinedWatermark();
+
+    // Marks the input at `index` as idle or active. Mirrors the per-channel idle handling of
+    // Flink's StatusWatermarkValve: an idle input is excluded from the combined (min) watermark.
+    void SetIdle(std::size_t index, bool idle);
+
+    bool IsAllIdle() const;
+
+    // Flush the combined watermark to the maximum watermark across all inputs. Used when every
+    // input becomes idle, mirroring StatusWatermarkValve#findAndOutputMaxWatermarkAcrossAllChannels.
+    bool UpdateCombinedWatermarkToMax();
+
+    std::size_t GetInputCount() const
+    {
+        return partialWatermarks.size();
+    }
 
     void SetWatermark(size_t index, long timestamp)
     {

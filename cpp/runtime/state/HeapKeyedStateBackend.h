@@ -53,6 +53,7 @@
 #include "core/typeutils/ListSerializer.h"
 #include "table/typeutils/SortedMapValue.h"
 #include "core/api/common/state/RestoreStateDescriptor.h"
+#include "table/runtime/operators/join/interval/IntervalJoinCache.h"
 
 using namespace omniruntime::type;
 /*
@@ -184,6 +185,13 @@ public:
                     auto stateTable = reinterpret_cast<
                         CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<RowData*, RowDataIntPair*>*>*>(
                         stateTablePtr);
+                    delete stateTable;
+                } else if (
+                    keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
+                    auto stateTable = reinterpret_cast<CopyOnWriteStateTable<
+                        K,
+                        VoidNamespace,
+                        emhash7::HashMap<int64_t, std::shared_ptr<IntervalJoinCache>>*>*>(stateTablePtr);
                     delete stateTable;
                 } else if (keyId == BackendDataType::XXHASH128_BK && valueId == BackendDataType::TUPLE_INT32_INT64) {
                     auto stateTable = reinterpret_cast<CopyOnWriteStateTable<
@@ -569,6 +577,9 @@ uintptr_t HeapKeyedStateBackend<K>::createOrUpdateInternalState(
         } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
             // UpdatableTopNFunction's "data-state-with-update": MapState<rowKey, RowDataIntPair>.
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, RowDataIntPair*>(
+                namespaceSerializer, stateDesc);
+        } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
+            return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, std::shared_ptr<IntervalJoinCache>>(
                 namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::XXHASH128_BK && valueId == BackendDataType::TUPLE_INT32_INT64) {
             return (uintptr_t)

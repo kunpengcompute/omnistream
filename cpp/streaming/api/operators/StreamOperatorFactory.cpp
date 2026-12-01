@@ -67,6 +67,7 @@
 #include "table/runtime/operators/join/window/FullOuterJoinOperator.h"
 #include "table/runtime/operators/join/temporal/TemporalRowTimeJoinOperator.h"
 #include "table/runtime/operators/join/temporal/TemporalProcessTimeJoinOperator.h"
+#include "table/runtime/operators/join/interval/RowTimeIntervalJoinOperator.h"
 #include "runtime/operators/window/AggregateWindowOperator.h"
 #include "runtime/operators/window/tvf/WindowTableFunctionOperator.h"
 #include "table/runtime/operators/sink/SinkUpsertMaterializer.h"
@@ -528,6 +529,14 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
             op->setFlinkSavepointAdaptor(adaptorType);
         }
         return static_cast<TwoInputStreamOperator*>(op);
+    } else if (uniqueName == OPERATOR_NAME_ROW_TIME_INTERVAL_JOIN) {
+        auto opDescriptionJSON = opConfig.getDescription();
+        auto* op = new RowTimeIntervalJoinOperator<std::shared_ptr<RowData>>(opDescriptionJSON, chainOutput);
+        op->setup();
+        op->setDescription(opDescriptionJSON);
+        op->setFlinkSavepointUnsupported("RowTimeIntervalJoin savepoints are unsupported");
+        LOG("Operator RowTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
+        return static_cast<TwoInputStreamOperator*>(op);
     } else if (uniqueName == OPERATOR_NAME_SINK_UPSERT_MATERIALIZER) {
         const auto description = opConfig.getDescription();
         auto* op = new SinkUpsertMaterializer<RowData*>(description, chainOutput);
@@ -634,6 +643,8 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         return CreatePartitionCommitterOp(opDesc, chainOutput, task);
     } else if (operatorID == OPERATOR_NAME_KEYED_CO_PROCESS) {
         return CreateKeyedCoProcessOp(opDesc, chainOutput, task);
+    } else if (operatorID == OPERATOR_NAME_ROW_TIME_INTERVAL_JOIN) {
+        return CreateRowTimeIntervalJoinOp(opDesc, chainOutput, task);
     } else {
         return nullptr;
     }
@@ -1150,6 +1161,19 @@ StreamOperator* StreamOperatorFactory::CreateWindowJoinOp(
         op->setFlinkSavepointAdaptor(adaptorType);
     }
     LOG("Operator WindowJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
+    return static_cast<TwoInputStreamOperator*>(op);
+}
+
+StreamOperator* StreamOperatorFactory::CreateRowTimeIntervalJoinOp(
+    OperatorPOD& opConfig, WatermarkGaugeExposingOutput* chainOutput, std::shared_ptr<omnistream::OmniStreamTask> task)
+{
+    auto description = opConfig.getDescription();
+    nlohmann::json opDescriptionJSON = nlohmann::json::parse(description);
+    auto* op = new RowTimeIntervalJoinOperator<std::shared_ptr<RowData>>(opDescriptionJSON, chainOutput);
+    op->setup(std::move(task));
+    op->setDescription(opDescriptionJSON);
+    op->setFlinkSavepointUnsupported("RowTimeIntervalJoin savepoints are unsupported");
+    LOG("Operator RowTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
     return static_cast<TwoInputStreamOperator*>(op);
 }
 

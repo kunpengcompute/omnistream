@@ -29,6 +29,40 @@ bool CombinedWatermarkStatus::Remove(PartialWatermark* o)
     return false;
 }
 
+void CombinedWatermarkStatus::SetIdle(std::size_t index, bool idle)
+{
+    if (index >= partialWatermarks.size()) {
+        throw std::invalid_argument("Index out of bounds");
+    }
+    partialWatermarks[index]->SetIdle(idle);
+}
+
+bool CombinedWatermarkStatus::IsAllIdle() const
+{
+    if (partialWatermarks.empty()) {
+        return false;
+    }
+    for (auto* partialWatermark : partialWatermarks) {
+        if (!partialWatermark->IsIdle()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CombinedWatermarkStatus::UpdateCombinedWatermarkToMax()
+{
+    long maximumOverAllOutputs = std::numeric_limits<long>::min();
+    for (auto* partialWatermark : partialWatermarks) {
+        maximumOverAllOutputs = std::max(maximumOverAllOutputs, partialWatermark->GetWatermark());
+    }
+    if (maximumOverAllOutputs > combinedWatermark) {
+        combinedWatermark = maximumOverAllOutputs;
+        return true;
+    }
+    return false;
+}
+
 bool CombinedWatermarkStatus::UpdateCombinedWatermark()
 {
     long minimumOverAllOutputs = std::numeric_limits<long>::max();

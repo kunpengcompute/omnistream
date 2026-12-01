@@ -38,7 +38,8 @@ enum class BackendDataType {
     SET_LONG,
     BYTE_ARRAY_BK,
     VECTOR_BATCH_BK,
-    EXTERNAL_BIGINT_BK
+    EXTERNAL_BIGINT_BK,
+    INTERVAL_JOIN_CACHE_BK
 };
 
 inline std::ostream& operator<<(std::ostream& os, const BackendDataType& type)
@@ -67,6 +68,7 @@ inline std::ostream& operator<<(std::ostream& os, const BackendDataType& type)
         case BackendDataType::BYTE_ARRAY_BK: return os << "BYTE_ARRAY_BK";
         case BackendDataType::VECTOR_BATCH_BK: return os << "VECTOR_BATCH_BK";
         case BackendDataType::EXTERNAL_BIGINT_BK: return os << "EXTERNAL_BIGINT_BK";
+        case BackendDataType::INTERVAL_JOIN_CACHE_BK: return os << "INTERVAL_JOIN_CACHE_BK";
         default: return os << "UNKNOWN_BK";
     }
 }
