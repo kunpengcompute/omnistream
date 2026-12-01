@@ -101,6 +101,7 @@ TEST(CsvEncodingTest, SqlTimestampFormat)
     EXPECT_EQ(formatTimestamp(100, 3), "1970-01-01 00:00:00.1");
     // negative millis use floor division
     EXPECT_EQ(formatTimestamp(-1, 3), "1969-12-31 23:59:59.999");
+    EXPECT_EQ(formatTimestamp(-62135596800000LL, 0), "0001-01-01 00:00:00");
     EXPECT_EQ(formatTimestamp(0, 0), "1970-01-01 00:00:00");
     EXPECT_EQ(formatTimestamp(1000, 3), "1970-01-01 00:00:01");
 }
