@@ -12,23 +12,8 @@
 
 bool CountFunction::equaliser(BinaryRowData* r1, BinaryRowData* r2)
 {
-    if (r1->isNullAt(valueIndex) || r2->isNullAt(valueIndex)) {
-        return false;
-    }
-    bool isEqual = false;
-    switch (typeId) {
-        case DataTypeId::OMNI_INT: {
-            isEqual = *r1->getInt(valueIndex) == *r2->getInt(valueIndex);
-            break;
-        }
-
-        case DataTypeId::OMNI_LONG: {
-            isEqual = *r1->getLong(valueIndex) == *r2->getLong(valueIndex);
-            break;
-        }
-        default: LOG("Data type is not supported."); throw std::runtime_error("Data type is not supported.");
-    }
-    return isEqual;
+    return !r1->isNullAt(valueIndex) && !r2->isNullAt(valueIndex) &&
+           *r1->getLong(valueIndex) == *r2->getLong(valueIndex);
 }
 
 void CountFunction::open(StateDataViewStore* store)
