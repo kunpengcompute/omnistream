@@ -65,7 +65,7 @@ OmniStream Flink Native化采用单机容器化部署方案，使用Docker容器
 |AI4C| AI4C-1.0.4-8.aarch64.rpm                  |开源|AI4C（AI for Compiler，AI辅助编译器）支持编译器集成机器学习驱动的优化技术的框架。RPM包直接安装。| [获取链接](https://gitcode.com/boostkit/boostkit-bigdata/releases/download/25.1.RC1-OmniStream-release/AI4C-1.0.4-8.aarch64.rpm)                                                                                                                                   |
 |KACC_JSON| BoostKit-kaccjson_1.1.0.zip               |闭源|用于UDF翻译中替换GSON的C++版实现，该ZIP包含适配层和KACC_JSON核心实现，内含若干头文件和静态库。<br>该文件从Dependency_library_OmniStream.zip解压获得。| [获取链接](https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.0.RC1.B031_001/Dependency_library_OmniStream.zip)                                                                                                                                    |
 |KSL| BoostKit-ksl_2.5.1.zip                    |闭源|正则加速库，该zip包含ReplaceAll用于优化String基础库，内含头文件和1个静态库。| [获取链接](https://www.hikunpeng.com/boostkit/library/system?subtab=Hyperscan&version=2.5.1)                                                                                                                                                                           |
-|依赖库| Dependency_library_Default                |开源|OmniStream Flink Native化运行时所依赖的库文件。<br>该文件夹从Dependency_library_OmniStream.zip解压获得。| [获取链接](https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.0.RC1.B031_001/Dependency_library_OmniStream.zip) |
+|依赖库| Dependency_library_OmniStream.zip         |开源|OmniStream Flink Native化运行时所依赖的库文件。<br>解压后得到`Dependency_library_Default`目录。| [获取链接](https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.0.RC1.B031_001/Dependency_library_OmniStream.zip) |
 
 **软件安装包完整性校验<a name="section16501429204018"></a>**
 
@@ -533,24 +533,12 @@ rpm -ivh yaml-cpp-0.6.3-2.oe2203sp4.aarch64.rpm
     2. 按`i`进入编辑模式，添加libboostkit-omnistream.so.1.4.0文件所在的路径到env.java.opts中，即[2](#zh-cn_topic_0000002263584129_li146334222212)中解压后so文件所在的目录。
 
         ```bash
-        env.java.opts: -Djava.library.path=/usr/local/OmniStream/
-                      --add-opens java.base/java.lang=ALL-UNNAMED
-                      --add-opens java.base/java.io=ALL-UNNAMED 
-                      --add-opens java.base/java.util=ALL-UNNAMED 
-                      --add-opens java.base/java.util.concurrent=ALL-UNNAMED 
-                      --add-opens java.base/sun.nio.ch=ALL-UNNAMED 
-                      --add-opens java.base/java.net=ALL-UNNAMED 
-                      --add-opens java.base/sun.security.ssl=ALL-UNNAMED 
-                      --add-exports java.base/sun.net.dns=ALL-UNNAMED 
-                      --add-exports java.base/sun.net.util=ALL-UNNAMED 
-                      --add-opens=java.base/java.lang=ALL-UNNAMED 
-                      --add-opens java.base/java.lang.invoke=ALL-UNNAMED 
-                      --add-opens java.base/java.util.concurrent.atomic=ALL-UNNAMED 
-                      --add-opens java.base/java.nio=ALL-UNNAMED 
-                      --add-opens java.base/java.math=ALL-UNNAMED 
-                      --add-opens java.base/java.text=ALL-UNNAMED 
-                      --add-opens java.base/java.time=ALL-UNNAMED
+        env.java.opts: -Djava.library.path=/usr/local/OmniStream/ --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.util.concurrent=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/sun.security.ssl=ALL-UNNAMED --add-exports java.base/sun.net.dns=ALL-UNNAMED --add-exports java.base/sun.net.util=ALL-UNNAMED --add-opens java.base/java.lang.invoke=ALL-UNNAMED --add-opens java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED --add-opens java.base/java.math=ALL-UNNAMED --add-opens java.base/java.text=ALL-UNNAMED --add-opens java.base/java.time=ALL-UNNAMED
         ```
+
+        >![](public_sys-resources/icon-notice.gif) **须知：**
+        >
+        >该配置必须位于同一个物理行中，不能将`--add-opens`或`--add-exports`参数拆分为多行，否则Flink 1.16.3只会读取第一行，后续参数不生效。
 
     3. 按`Esc`键，输入 **:wq!**，按`Enter`保存并退出编辑。
 
