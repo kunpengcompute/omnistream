@@ -4,12 +4,12 @@
 
 ### 产品版本信息
 
-| 项目          | 内容                  |
-|-------------|---------------------|
-| 产品名称        | Kunpeng BoostKit    |
-| 产品版本        | 26.2.RC1            |
-| 软件名称        | OmniStream          |
-| 软件版本        | 1.4.0               |
+| 项目          | 内容          |
+|-------------|-------------|
+| 产品名称        | 鲲鹏 BoostKit |
+| 产品版本        | 26.3.0      |
+| 软件名称        | OmniStream  |
+| 软件版本        | 1.5.0       |
 
 ### 软件版本配套说明
 
@@ -38,6 +38,38 @@
 | Virus Lib Version | 28135              |
 | Scan Time         | 2026-09-30 15:42:47 |
 | Scan Result       | OK                 |
+
+## V1.5.0
+
+### 更新说明
+
+V1.5.0扩充了算子、表达式、connector以及一些其他功能，并针对Source、Sink所在Task不支持的场景，增加了Task级别回退的配置项。
+
+#### 新增特性
+
+- SQL场景下，支持Correlate算子。
+- SQL场景下，支持Calc、Correlate算子的算子粒度metrics：numRecordsIn、numRecordsInPerSecond、numRecordsOut、numRecordsOutPerSecond、numBytesIn、numBytesInPerSecond、numBytesOut、numBytesOutPerSecond。
+- SQL场景下，支持CSV格式的filesystem connector。
+- SQL场景下，支持通过配置项`omni.task-fallback.source-sink.enabled`启用Source、Sink的Task级别回退。
+- SQL场景下，支持IS TRUE、IS NOT TRUE、IS FALSE、IS NOT FALSE、IS NULL、IS NOT NULL表达式。
+- SQL场景下，支持配置数据源的空闲超时时间（`table.exec.source.idle-timeout`）。
+- SQL场景下，支持WindowJoin/WindowAggregate/GroupWindowAggregate/GroupAggregate算子通过canonical格式的savepoint与Flink进行作业切换。
+
+#### 修改特性
+
+无
+
+#### 删除特性
+
+无
+
+### 已解决的问题
+
+无
+
+### 遗留问题
+
+无
 
 ## V1.4.0
 

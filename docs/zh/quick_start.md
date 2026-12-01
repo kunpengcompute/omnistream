@@ -177,19 +177,22 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 
 ### 7. 安装OmniStream和依赖库
 
-1) 从[OmniStream发布页面](https://gitcode.com/openeuler/OmniStream/releases)下载当前版本的以下软件包。
+1) 从[OmniStream发布页面](https://gitcode.com/openeuler/OmniStream/releases)下载以下软件包（以OmniStream 1.5.0版本为例）。
 
-    - BoostKit-omniruntime-omnistream-{version}.zip
+    - BoostKit-omniruntime-omnistream-1.5.0.zip
     - Dependency_library_OmniStream.zip
 
-    下载软件包（以OmniStream 1.3.0版本为例）。
+    创建软件包存放目录`/opt/omnistream-packages`：
 
     ```bash
     mkdir -p /opt/omnistream-packages
+    ```
+
+    从发布页面下载上述两个软件包，保存到`/opt/omnistream-packages`目录后解压：
+
+    ```bash
     cd /opt/omnistream-packages
-    wget --no-check-certificate https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.1.RC1.B030_001/BoostKit-omniruntime-omnistream-1.3.0.zip
-    wget --no-check-certificate https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.1.RC1.B030_001/Dependency_library_OmniStream.zip
-    unzip BoostKit-omniruntime-omnistream-1.3.0.zip
+    unzip BoostKit-omniruntime-omnistream-1.5.0.zip
     unzip Dependency_library_OmniStream.zip
     ```
 
@@ -240,10 +243,10 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
     source /etc/profile
     ```
 
-5) 检查`libtnel.so`的依赖是否完整。
+5) 检查`libboostkit-omnistream.so.1.5.0`的依赖是否完整。
 
     ```bash
-    ldd /usr/local/OmniStream/libtnel.so | grep "not found"
+    ldd /usr/local/OmniStream/libboostkit-omnistream.so.1.5.0 | grep "not found"
     ```
 
     > ![](public_sys-resources/icon-note.gif) **说明：**
@@ -262,7 +265,7 @@ yum install -y wget findutils unzip libXext libX11 libXrender libXtst libXi
 
     ```bash
     # echo "$FLINK_CLASSPATH""$FLINK_DIST"
-    PATCH=/usr/local/OmniStream/flink-tnel-0.1-SNAPSHOT.jar
+    PATCH=/usr/local/OmniStream/boostkit-omniadaptor-flink-1.5.0.jar
     echo $PATCH:"$FLINK_CLASSPATH""$FLINK_DIST"
     ```
 
@@ -417,7 +420,7 @@ Flink启动后没有对应的Java进程
 
 ### 回答
 
-执行`ldd /usr/local/OmniStream/libtnel.so | grep "not found"`检查动态库依赖，安装缺失依赖。
+执行`ldd /usr/local/OmniStream/libboostkit-omnistream.so.1.5.0 | grep "not found"`检查动态库依赖，安装缺失依赖。
 
 ### 问题
 

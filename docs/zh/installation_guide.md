@@ -71,13 +71,13 @@ OmniStream Flink Native化采用单机容器化部署方案，使用Docker容器
 
 从鲲鹏社区获取的软件安装包，下载软件安装包后需要校验软件安装包，确保与网站上的原始软件安装包一致。
 > ![](./public_sys-resources/icon-note.gif) **说明：**
-> 本章节以BoostKit-omniruntime-omnistream-1.3.0.zip为例。
+> 本章节以BoostKit-omniruntime-omnistream-1.5.0.zip为例。
 
 ### 前提条件
 
 在校验发布包完整性之前，需要准备如下文件。
 
-- zip压缩包文件：BoostKit-omniruntime-omnistream-1.3.0.zip。
+- zip压缩包文件：BoostKit-omniruntime-omnistream-1.5.0.zip。
 
 - 校验文件：软件发布仓中代码仓压缩包对应的完整性SHA256校验值，复制并保存对应生成的SHA256校验值。
 
@@ -88,13 +88,13 @@ OmniStream Flink Native化采用单机容器化部署方案，使用Docker容器
 1. 计算文件的sha256校验值。linux执行命令如下。
 
     ```sh
-    sha256sum BoostKit-omniruntime-omnistream-1.3.0.zip
+    sha256sum BoostKit-omniruntime-omnistream-1.5.0.zip
     ```
 
    windows执行命令如下。
 
     ```sh
-    certutil -hashfile BoostKit-omniruntime-omnistream-1.3.0.zip SHA256
+    certutil -hashfile BoostKit-omniruntime-omnistream-1.5.0.zip SHA256
     ```
 
    命令执行完成后，输出校验值。
@@ -490,8 +490,8 @@ rpm -ivh yaml-cpp-0.6.3-2.oe2203sp4.aarch64.rpm
     解压二进制包后主要得到如下JAR包、so文件和基础库、头文件目录include。
 
     ```bash
-    boostkit-omniadaptor-flink-1.4.0.jar
-    libboostkit-omnistream.so.1.4.0
+    boostkit-omniadaptor-flink-1.5.0.jar
+    libboostkit-omnistream.so.1.5.0
     libboundscheck.so
     libboostkit-omniop-codegen-2.2.0-aarch64.so
     libboostkit-omniop-operator-2.2.0-aarch64.so
@@ -513,7 +513,7 @@ rpm -ivh yaml-cpp-0.6.3-2.oe2203sp4.aarch64.rpm
 
         ```bash
         # echo "$FLINK_CLASSPATH""$FLINK_DIST"
-        PATCH=/usr/local/OmniStream/boostkit-omniadaptor-flink-1.4.0.jar
+        PATCH=/usr/local/OmniStream/boostkit-omniadaptor-flink-1.5.0.jar
         echo $PATCH:"$FLINK_CLASSPATH""$FLINK_DIST"
         ```
 
@@ -530,7 +530,7 @@ rpm -ivh yaml-cpp-0.6.3-2.oe2203sp4.aarch64.rpm
         vi /usr/local/flink/conf/flink-conf.yaml
         ```
 
-    2. 按`i`进入编辑模式，添加libboostkit-omnistream.so.1.4.0文件所在的路径到env.java.opts中，即[2](#zh-cn_topic_0000002263584129_li146334222212)中解压后so文件所在的目录。
+    2. 按`i`进入编辑模式，添加libboostkit-omnistream.so.1.5.0文件所在的路径到env.java.opts中，即[2](#zh-cn_topic_0000002263584129_li146334222212)中解压后so文件所在的目录。
 
         ```bash
         env.java.opts: -Djava.library.path=/usr/local/OmniStream/

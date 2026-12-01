@@ -10,7 +10,7 @@
 
 ### SQL算子和表达式支持情况<a name="ZH-CN_TOPIC_0000002549640813"></a>
 
-介绍在Flink 1.16.3、Flink 1.17.1和Flink 1.20.0引擎下，OmniStream Flink Native化特性对SQL算子及表达式（含数据类型）的支持范围、限制条件与使用规则。并示例以1.16.3为准
+介绍在Flink 1.16.3引擎下，OmniStream Flink Native化特性对SQL算子及表达式（含数据类型）的支持范围、限制条件与使用规则。
 
 OmniStream Flink Native化特性支持的算子、表达式、函数如[**表 2** 支持的算子列表](#支持的算子列表)和[**表 3** 支持的表达式列表](#支持的表达式列表)所示，表格中使用符号表示算子和表达式是否支持，符号的含义请参见[**表 1** 算子和表达式支持表格中符号的含义](#算子和表达式支持表格中符号的含义)。
 
@@ -37,56 +37,68 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
 **表 2** 支持的算子列表<a id="支持的算子列表"></a>
 
-|支持算子名称|BIGINT|VARCHAR|TIMESTAMP(3)|
-|--|--|--|--|
-|Calc|S|S|S|
-|Sink|S|S|S|
-|Csv Source|S|S|S|
-|Kafka Source|S|S|S|
-|Kafka Sink|S|S|S|
-|Join|PS|PS|PS|
-|LookupJoin|PS|PS|PS|
-|GroupAggregate|PS|PS|PS|
-|LocalGroupAggregate|PS|PS|PS|
-|GlobalGroupAggregate|PS|PS|PS|
-|IncrementalGroupAggregate|PS|PS|PS|
-|LocalWindowAggregate|PS|PS|PS|
-|GlobalWindowAggregate|PS|PS|PS|
-|GroupWindowAggregate|PS|PS|PS|
-|WindowAggregate|PS|PS|PS|
-|WindowJoin|PS|PS|PS|
-|Deduplicate|PS|PS|PS|
-|Expand|PS|PS|PS|
-|Rank|PS|PS|PS|
+| 支持算子名称                    | BIGINT | VARCHAR | TIMESTAMP(3) |
+|---------------------------|--------|---------|--------------|
+| Calc                      | S      | S       | S            |
+| Sink                      | S      | S       | S            |
+| Csv Source                | S      | S       | S            |
+| Csv Sink                  | S      | S       | S            |
+| Kafka Source              | S      | S       | S            |
+| Kafka Sink                | S      | S       | S            |
+| Join                      | PS     | PS      | PS           |
+| LookupJoin                | PS     | PS      | PS           |
+| GroupAggregate            | PS     | PS      | PS           |
+| LocalGroupAggregate       | PS     | PS      | PS           |
+| GlobalGroupAggregate      | PS     | PS      | PS           |
+| IncrementalGroupAggregate | PS     | PS      | PS           |
+| LocalWindowAggregate      | PS     | PS      | PS           |
+| GlobalWindowAggregate     | PS     | PS      | PS           |
+| GroupWindowAggregate      | PS     | PS      | PS           |
+| WindowAggregate           | PS     | PS      | PS           |
+| WindowJoin                | PS     | PS      | PS           |
+| Deduplicate               | PS     | PS      | PS           |
+| Expand                    | PS     | PS      | PS           |
+| Rank                      | PS     | PS      | PS           |
+| Correlate                 | PS     | PS      | PS           |
 
 **表 3** 支持的表达式列表<a id="支持的表达式列表"></a>
 
-|表达式|函数类型|BIGINT|VARCHAR|NULL|TIMESTAMP(3)|
-|--|--|--|--|--|--|
-|*|Scalar Functions|S|NS|S|S|
-|+|Scalar Functions|S|NS|S|S|
-|-|Scalar Functions|S|NS|S|S|
-|/|Scalar Functions|S|NS|S|S|
-|LOWER|Scalar Functions|NA|S|NA|NA|
-|SPLIT_INDEX|Scalar Functions|S|S|NA|NA|
-|DATE_FORMAT|Scalar Functions|NA|NA|NA|S|
-|COUNT_CHAR|Scalar Functions|NA|S|NA|NA|
-|HOUR|Scalar Functions|S|NA|NS|S|
-|REGEX_EXTRACT|Scalar Functions|NA|S|NS|NA|
-| JSON_VALUE | Scalar Functions | NA | S | S | NA |
-| JSON_QUERY | Scalar Functions | NA | S | S | NA |
-| COALESCE | Scalar Functions | S | S | S | S |
-| PROCTIME_MATERIALIZE | Scalar Functions | NA | NA | NA | S |
-| CHAR_LENGTH | Scalar Functions | NA | S | NA | NA |
-| TO_TIMESTAMP_LTZ | Scalar Functions | S | NA | S | NA |
+| 表达式                  | 函数类型             | BIGINT | VARCHAR | NULL | TIMESTAMP(3) | BOOLEAN |
+|----------------------|------------------|--------|---------|------|--------------|---------|
+| *                    | Scalar Functions | S      | NS      | S    | NA           | NA     |
+| +                    | Scalar Functions | S      | NS      | S    | NA           | NA     |
+| -                    | Scalar Functions | S      | NS      | S    | NA           | NA     |
+| /                    | Scalar Functions | S      | NS      | S    | NA           | NA     |
+| LOWER                | Scalar Functions | NA     | S       | NA   | NA           | NA     |
+| SPLIT_INDEX          | Scalar Functions | S      | S       | NA   | NA           | NA     |
+| DATE_FORMAT          | Scalar Functions | NA     | NA      | NA   | NA           | NA     |
+| COUNT_CHAR           | Scalar Functions | NA     | S       | NA   | NA           | NA     |
+| HOUR                 | Scalar Functions | S      | NA      | NS   | NA           | NA     |
+| REGEX_EXTRACT        | Scalar Functions | NA     | S       | NS   | NA           | NA     |
+| JSON_VALUE           | Scalar Functions | NA     | S       | S    | NA           | NA     |
+| JSON_QUERY           | Scalar Functions | NA     | S       | S    | NA           | NA     |
+| COALESCE             | Scalar Functions | S      | S       | S    | S            | S      |
+| PROCTIME_MATERIALIZE | Scalar Functions | NA     | NA      | NA   | S            | NA     |
+| CHAR_LENGTH          | Scalar Functions | NA     | S       | NA   | NA           | NA     |
+| TO_TIMESTAMP_LTZ     | Scalar Functions | S      | NA      | S    | NA           | NA     |
+| IS TRUE              | Scalar Functions | S      | NA      | S    | NA           | S      |
+| IS NOT TRUE          | Scalar Functions | S      | NA      | S    | NA           | S      |
+| IS FALSE             | Scalar Functions | S      | NA      | S    | NA           | S      |
+| IS NOT FALSE         | Scalar Functions | S      | NA      | S    | NA           | S      |
+| IS NULL              | Scalar Functions | S      | NA      | S    | NA           | S      |
+| IS NOT NULL          | Scalar Functions | S      | NA      | S    | NA           | S      |
 
 **表 4** 支持作业切换的算子类型<a id="支持作业切换的算子类型"></a>
 
-|算子类型|说明|
-|--|--|
-|Join|支持Join算子相互切换|
-|Deduplicate|支持Deduplicate算子相互切换|
-|Rank|支持Rank算子相互切换|
+| 算子类型                 | 说明                           |
+|----------------------|------------------------------|
+| Join                 | 支持Join算子相互切换                 |
+| Deduplicate          | 支持Deduplicate算子相互切换          |
+| Rank                 | 支持Rank算子相互切换                 |
+| WindowJoin           | 支持WindowJoin算子相互切换           |
+| WindowAggregate      | 支持WindowAggregate算子相互切换      |
+| GroupWindowAggregate | 支持GroupWindowAggregate算子相互切换 |
+| GroupAggregate       | 支持GroupAggregate算子相互切换       |
 
 ### DataStream算子和UDF支持情况<a name="ZH-CN_TOPIC_0000002517961054"></a>
 
@@ -242,7 +254,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     `--type`用于指定SP的格式，支持`native`、`canonical`、`compatible`三种取值。`native`表示保存OmniStream原生格式的SP，`canonical`表示保存标准格式的SP，`compatible`表示保存兼容Flink标准格式的SP。将`<jobId>`和`file:///path/to/savepoints`分别替换为实际的作业ID和SP存储目录。命令执行成功后，记录返回的SP路径。
 
-    注意：OmniStream保存的SP中仅`compatible`格式的SP支持在Flink中恢复，当前仅Join、Deduplicate和Rank算子支持通过Flink标准格式的SP实现作业切换。
+    注意：OmniStream保存的SP中仅`compatible`格式的SP支持在Flink中恢复，当前仅Join、Deduplicate、Rank、WindowJoin、WindowAggregate、GroupWindowAggregate、GroupAggregate算子支持通过Flink标准格式的SP实现作业切换。
 
 3. 恢复CP或SP。重新提交SQL作业前，在sql-client中将待恢复CP或SP的路径配置为`execution.savepoint.path`，然后重新执行建表语句和作业提交语句。
 
