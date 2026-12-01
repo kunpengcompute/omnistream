@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
- * You can obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #ifndef FLINK_TNEL_PROCTIME_ROWS_BOUNDED_PRECEDING_FUNCTION_H
@@ -155,6 +156,14 @@ private:
 
     // ---- runtime state ----
     int backend = 0; // 0: heap/memory, 1: bss, 2: rocksdb
+    // accState value ownership (2026-11-25 review): RocksDB with the falcon
+    // state cache DISABLED (stateCache sizeLimit == 0, the default) hands out
+    // caller-owned copies from value() and update() only serialises them --
+    // the caller frees after the final write-back. Heap and falcon-ENABLED
+    // RocksDB own the object themselves (backend store / stateCache->put), so
+    // it must NOT be freed there. GroupTableAggregateFunction::
+    // stateValueCallerOwned_ precedent; gates the accumulator delete.
+    bool stateValueCallerOwned_ = false;
     ValueState<RowData*>* accState = nullptr;
     MapState<RowData*, std::vector<RowData*>*>* inputState = nullptr;
     ValueState<int64_t>* counterState = nullptr;

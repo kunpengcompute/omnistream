@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
- * You can obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 // Unit tests for the native OverAggregate v1 ROWS-bounded variant:
@@ -276,9 +277,12 @@ std::string rowsBoundedTwoAggOverDescription(
 
 // Note: custom AGG delimiters — the default R"(...)" would terminate early
 // because the JSON payload itself contains the )" sequence ("SUM($1)","...").
+// MAX/MIN stay in the operator whitelist but the bounded-window retract
+// semantics of Java MaxWithRetractAggFunction are NOT implemented
+// (MinMaxFunction::retract is a no-op) and MinMax-retract coverage has no
+// development plan, so there is deliberately no test here (2025-11 call).
 const char* SUM_PRICE = R"AGG({"argIndexes":[1],"name":"SUM($1)","filterArg":-1})AGG";
 const char* COUNT_STAR = R"AGG({"argIndexes":[],"name":"COUNT(*)","filterArg":-1})AGG";
-const char* MAX_PRICE = R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG";
 const char* SUM_BIDDER = R"AGG({"argIndexes":[0],"name":"SUM($0)","filterArg":-1})AGG";
 
 // DOUBLE pass-through description over (bidder BIGINT, weight DOUBLE): the
@@ -413,35 +417,6 @@ TEST(ProcTimeRowsBoundedPrecedingFunctionTest, DoublePassthroughColumnRoundTrips
     auto* weightVec = reinterpret_cast<omniruntime::vec::Vector<double>*>(h.batch(0)->Get(1));
     ASSERT_NE(weightVec, nullptr);
     EXPECT_DOUBLE_EQ(weightVec->GetValue(0), weight);
-}
-
-// MAX with a sliding window: the peak (50) leaves the window with the 4th row,
-// and the visible maximum falls back to the remaining rows. The expectation
-// {50,50,20,20} is the byte-identical target: Java bounded OVER evaluates MAX
-// through MaxWithRetractAggFunction (Flink 1.16.3), which keeps a
-// MapView<value, count> multiset and rescans it for the second-biggest value
-// when the current max is evicted.
-//
-// KNOWN GAP: OmniStream's MinMaxFunction::retract is an empty no-op, so until
-// it gains the WithRetract accumulator semantics this test would observe
-// {50,50,50,50}. Skipped rather than asserting the wrong behaviour; un-skip
-// (and keep this expectation) once MinMaxFunction::retract is implemented.
-TEST(ProcTimeRowsBoundedPrecedingFunctionTest, MaxRevertsAfterPeakSlidesOut)
-{
-    GTEST_SKIP() << "MinMaxFunction::retract is a no-op: bounded MAX/MIN cannot "
-                    "match MaxWithRetractAggFunction semantics yet";
-
-    RowsBoundedOverTestHarness h(rowsBoundedOverDescription({0}, 2, MAX_PRICE), "HashMapStateBackend", 2);
-    h.feed({7, 50});
-    h.feed({7, 10});
-    h.feed({7, 20});
-    h.feed({7, 5});
-
-    ASSERT_EQ(h.batchCount(), 4);
-    const int64_t expected[] = {50, 50, 20, 20};
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_EQ(h.longAt(i, 2, 0), expected[i]);
-    }
 }
 
 // COUNT(*) with no argument columns inside a bounded window. Counters are
