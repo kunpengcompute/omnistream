@@ -30,11 +30,13 @@ class SlicingWindowProcessor;
 #include "table/runtime/operators/InternalTimerService.h"
 #include "streaming/api/operators/Output.h"
 #include "functions/RuntimeContext.h"
-#include "table/runtime/operators/window/processor/AbstractWindowAggProcessor.h"
+#include "table/runtime/operators/window/processor/SlicingWindowProcessor.h"
+#include "table/runtime/operators/InternalTimerServiceImpl.h"
 #include "runtime/state/DefaultOperatorStateBackend.h"
 #include "runtime/state/StateInitializationContextImpl.h"
 #include "runtime/state/StateSnapshotContextSynchronousImpl.h"
 #include "core/api/common/state/ListStateDescriptor.h"
+#include "core/typeutils/LongSerializer.h"
 
 using namespace omniruntime::type;
 using json = nlohmann::json;

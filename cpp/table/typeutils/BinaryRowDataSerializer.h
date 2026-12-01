@@ -73,7 +73,7 @@ private:
     BinaryRowData* reUse_;
     std::vector<std::string> inputTypes_;
 
-    const static int SEG_SIZE = 2048;
+    static constexpr int SEG_SIZE = 2048;
 };
 
 #endif

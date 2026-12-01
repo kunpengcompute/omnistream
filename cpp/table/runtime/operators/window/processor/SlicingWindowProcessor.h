@@ -13,14 +13,21 @@
 
 #include "table/data/vectorbatch/VectorBatch.h"
 #include "core/typeutils/TypeSerializer.h"
-#include "table/runtime/operators/window/SlicingWindowOperator.h"
+#include "nlohmann/json.hpp"
 #include "streaming/api/operators/Output.h"
 #include "streaming/api/operators/StreamingRuntimeContext.h"
+
+template <typename K, typename N>
+class InternalTimerServiceImpl;
+
+template <typename K>
+class AbstractKeyedStateBackend;
 
 template <typename K, typename W>
 class SlicingWindowProcessor {
 public:
     SlicingWindowProcessor() {};
+    virtual ~SlicingWindowProcessor() = default;
     virtual void open(
         AbstractKeyedStateBackend<K>* state,
         const nlohmann::json& config,

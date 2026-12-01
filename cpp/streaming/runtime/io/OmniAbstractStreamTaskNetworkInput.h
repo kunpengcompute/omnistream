@@ -265,6 +265,7 @@ public:
     {
         auto buffer = static_cast<ReadOnlySlicedNetworkBuffer*>(bufferOrEvent->getBuffer());
         auto inputChannelInfo = bufferOrEvent->getChannelInfo();
+        lastChannel_ = inputChannelInfo;
         currentRecordDeserializer = getActiveSerializer(inputChannelInfo.getComplexId());
         if (currentRecordDeserializer == nullptr) {
             INFO_RELEASE("currentRecordDeserializer has already been released");
@@ -361,11 +362,14 @@ public:
         auto* element =
             reinterpret_cast<StreamElement*>(deserializationDelegate_->getInstance()); // 这里面包装的是BinaryRowData
         if (element->getTag() == StreamElementTag::TAG_WATERMARK) {
+            // A watermark must not overtake Java rows waiting for vector batch conversion.
             emitCurrentBatch(output);
-            output->emitWatermark(reinterpret_cast<Watermark*>(element));
+            statusWatermarkValve_.inputWatermark(
+                reinterpret_cast<Watermark*>(element), lastChannel_.getInputChannelIdx(), output);
         } else if (element->getTag() == StreamElementTag::TAG_STREAM_STATUS) {
             emitCurrentBatch(output);
-            output->emitWatermarkStatus(reinterpret_cast<WatermarkStatus*>(element));
+            statusWatermarkValve_.inputWatermarkStatus(
+                reinterpret_cast<WatermarkStatus*>(element), lastChannel_.getInputChannelIdx(), output);
         } else {
             auto record = reinterpret_cast<StreamRecord*>(element);
             auto row = reinterpret_cast<BinaryRowData*>(record->getValue());
