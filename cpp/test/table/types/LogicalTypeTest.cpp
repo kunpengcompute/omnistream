@@ -234,3 +234,22 @@ TEST(LogicalTypeTest, FlinkTypeToOmniTypePreservesNullability)
     EXPECT_EQ(notNullTimestamp->toJson().at("precision"), 3);
     EXPECT_FALSE(notNullTimestamp->toJson().at("nullable"));
 }
+
+TEST(LogicalTypeTest, DecimalPlannerAliasesPreserveCheckpointMetadata)
+{
+    for (const std::string name : {"DECIMAL", "DECIMAL64", "DECIMAL128"}) {
+        for (int precision : {18, 19, 38}) {
+            const auto typeName = name + "(" + std::to_string(precision) + ",3) NOT NULL";
+            auto id = precision < 19 ? omniruntime::type::OMNI_DECIMAL64 : omniruntime::type::OMNI_DECIMAL128;
+            EXPECT_EQ(LogicalType::flinkTypeToOmniTypeId(typeName), id);
+            EXPECT_EQ(LogicalType::parseDecimalPrecisionScale(typeName), std::make_pair(precision, 3));
+            std::unique_ptr<LogicalType> type(LogicalType::flinkTypeToOmniType(typeName));
+            EXPECT_EQ(type->getTypeId(), id);
+            const auto json = type->toJson();
+            EXPECT_EQ(json.at("type"), "DECIMAL");
+            EXPECT_EQ(json.at("precision"), precision);
+            EXPECT_EQ(json.at("scale"), 3);
+            EXPECT_EQ(json.at("nullable"), false);
+        }
+    }
+}

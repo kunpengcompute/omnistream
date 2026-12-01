@@ -111,3 +111,47 @@ TEST(TemporalSortBoundaryTest, SerializerRejectsInvalidAndTruncatedRows)
         EXPECT_THROW(serializer.deserialize(input), std::exception);
     }
 }
+
+TEST(TemporalSortBoundaryTest, DecimalPayloadSurvivesBothOperatorsAndBackends)
+{
+    using namespace omniruntime;
+    const type::Decimal128 large("99999999999999999999999999999999999999");
+    for (bool rowtime : {true, false}) {
+        for (bool rocks : {false, true}) {
+            auto description = config(rowtime);
+            for (const std::string name : {"DECIMAL64(18,3)", "DECIMAL128(38,6)"}) {
+                description["inputTypes"].push_back(name);
+                description["outputTypes"].push_back(name);
+            }
+            Harness stored(description, rocks);
+            auto* input = batch({{2, 1, "second", 2}, {1, 1, "first", 1}, {3, 1, "null", 3}});
+            auto* decimal64 = new vec::Vector<int64_t>(3, type::OMNI_DECIMAL64);
+            decimal64->SetValue(0, -999999999999999999LL);
+            decimal64->SetValue(1, 999999999999999999LL);
+            decimal64->SetNull(2);
+            input->Append(decimal64);
+            auto* decimal128 = new vec::Vector<type::Decimal128>(3);
+            decimal128->SetValue(0, type::Decimal128("-99999999999999999999999999999999999999"));
+            decimal128->SetValue(1, large);
+            decimal128->SetNull(2);
+            input->Append(decimal128);
+            stored.send(input);
+            Harness restored(description, false, false);
+            stored.restoreInto(restored);
+            for (Harness* h : {&stored, &restored}) {
+                trigger(*h, rowtime);
+                ASSERT_EQ(h->output.batches.size(), 1);
+                EXPECT_EQ(h->values(), (std::vector<int>{1, 2, 3}));
+                auto* output = h->output.batches.front().get();
+                EXPECT_EQ(static_cast<vec::Vector<int64_t>*>(output->Get(4))->GetValue(0), 999999999999999999LL);
+                EXPECT_EQ(static_cast<vec::Vector<int64_t>*>(output->Get(4))->GetValue(1), -999999999999999999LL);
+                EXPECT_EQ(static_cast<vec::Vector<type::Decimal128>*>(output->Get(5))->GetValue(0), large);
+                EXPECT_EQ(
+                    static_cast<vec::Vector<type::Decimal128>*>(output->Get(5))->GetValue(1),
+                    type::Decimal128("-99999999999999999999999999999999999999"));
+                EXPECT_TRUE(output->Get(4)->IsNull(2));
+                EXPECT_TRUE(output->Get(5)->IsNull(2));
+            }
+        }
+    }
+}
