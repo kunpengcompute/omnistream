@@ -9,14 +9,20 @@ import net.bytebuddy.matcher.ElementMatchers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class MethodReplacerAgent {
     private static final Logger LOG = LoggerFactory.getLogger(MethodReplacerAgent.class);
+    private static final String NATIVE_RESOURCE = "/META-INF/depth-boost/linux-aarch64/libregex.so";
 
-    public static void premain(String args, Instrumentation inst) throws NoSuchMethodException {
+    public static void premain(String args, Instrumentation inst) throws NoSuchMethodException, IOException {
         AgentConfig config = AgentConfig.parse(args);
         if (!config.hasTransformConfig()) {
             LOG.info("MethodReplacerAgent has no configured targets or methods; skip agent transformation.");
@@ -119,13 +125,34 @@ public class MethodReplacerAgent {
 
     }
 
-    private static void loadNativeLibrary() {
-        try {
-            System.loadLibrary("regex");
-            LOG.info("Successfully loaded native library regex");
-        } catch (Exception e) {
-            LOG.info("Native code library failed to load regex");
-            e.printStackTrace();
+    private static void loadNativeLibrary() throws IOException {
+        try (InputStream resource = MethodReplacerAgent.class.getResourceAsStream(NATIVE_RESOURCE)) {
+            if (resource == null) {
+                System.loadLibrary("regex");
+                LOG.info("Loaded native library regex from java.library.path");
+                return;
+            }
+
+            String tmpDir = System.getProperty("agent.native.tmpdir");
+            Path directory = tmpDir == null
+                    ? Files.createTempDirectory("depth-boost-")
+                    : Files.createTempDirectory(Paths.get(tmpDir), "depth-boost-");
+            Path library = directory.resolve("libregex.so").toAbsolutePath();
+            try {
+                Files.copy(resource, library);
+                directory.toFile().deleteOnExit();
+                library.toFile().deleteOnExit();
+                System.load(library.toString());
+            } catch (IOException | RuntimeException | UnsatisfiedLinkError failure) {
+                try {
+                    Files.deleteIfExists(library);
+                    Files.deleteIfExists(directory);
+                } catch (IOException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+                throw failure;
+            }
+            LOG.info("Loaded bundled native library {}", library);
         }
     }
 

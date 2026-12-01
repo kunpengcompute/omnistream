@@ -4,21 +4,36 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if [[ ${1:-} == --help ]]; then
     echo "Usage: bash $0 [Maven options]"
-    echo "Environment: JAVA_HOME, MVN (default mvn), JOBS (default 4)"
-    echo "Builds the Agent JAR and Linux AArch64 native library, checks JNI exports, dependencies and the Agent manifest, then packages dist/."
+    echo "Environment: JAVA_HOME, MVN (default mvn), JOBS (default 4), PCRE2_LICENSE_FILE"
+    echo "Builds and checks a Linux AArch64 Agent JAR containing libregex.so."
     exit 0
 fi
 if [[ $(uname -s) != Linux || $(uname -m) != aarch64 ]]; then
-    echo "Build on Linux AArch64 with SVE instructions." >&2
+    echo "Build on Linux AArch64 with SVE and CRC instructions." >&2
     exit 1
 fi
 
 maven=${MVN:-mvn}
 jobs=${JOBS:-4}
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "JOBS must be a positive integer." >&2; exit 1; }
-for tool in "$maven" cmake nm ldd tar sha256sum flock; do
+for tool in "$maven" cmake nm ldd flock; do
     command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
+
+pcre2_license=${PCRE2_LICENSE_FILE:-}
+if [[ -z "$pcre2_license" ]]; then
+    for candidate in /usr/share/doc/pcre2/LICENCE /usr/share/licenses/pcre2/LICENCE \
+            /usr/share/doc/libpcre2-16-0/copyright; do
+        if [[ -r "$candidate" ]]; then
+            pcre2_license=$candidate
+            break
+        fi
+    done
+fi
+[[ -f "$pcre2_license" && -r "$pcre2_license" ]] || {
+    echo "Set PCRE2_LICENSE_FILE to the license of the linked PCRE2-16 library." >&2
+    exit 1
+}
 if [[ -z ${JAVA_HOME:-} ]]; then
     javac_path=$(command -v javac) || { echo "Set JAVA_HOME to a full JDK." >&2; exit 1; }
     JAVA_HOME=$(dirname -- "$(dirname -- "$(readlink -f -- "$javac_path")")")
@@ -57,14 +72,19 @@ if grep -q 'not found' "$root/build/native-dependencies.txt"; then
     cat "$root/build/native-dependencies.txt" >&2
     exit 1
 fi
+if grep -q 'libpcre2' "$root/build/native-dependencies.txt"; then
+    echo "libregex.so must link PCRE2-16 statically for the single JAR." >&2
+    exit 1
+fi
 
 stage=$(mktemp -d "$root/build/package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-package="depth-boost-$version-linux-aarch64"
-payload="$stage/$package"
-mkdir -p "$payload"
-cp -- "$agent" "$native" "$payload/"
-cp -- "$root/README.md" "$root/java/AGENT_CONFIG.md" "$payload/"
+package="flink-tnel-$version-linux-aarch64.jar"
+metadata="META-INF/depth-boost"
+mkdir -p "$stage/$metadata/linux-aarch64"
+cp -- "$native" "$stage/$metadata/linux-aarch64/libregex.so"
+cp -- "$root/README.md" "$root/java/AGENT_CONFIG.md" "$stage/$metadata/"
+cp -- "$pcre2_license" "$stage/$metadata/PCRE2-LICENSE.txt"
 (
     cd -- "$stage"
     "$JAVA_HOME/bin/jar" xf "$agent" META-INF/MANIFEST.MF
@@ -77,16 +97,8 @@ grep -q '^Premain-Class: org.apache.flink.MethodReplacerAgent' "$stage/META-INF/
     "$JAVA_HOME/bin/java" -version
     cmake --version | head -1
     echo "JNI exports, native dependencies and Agent manifest checks passed."
-} >"$payload/BUILD_INFO.txt" 2>&1
-(
-    cd -- "$payload"
-    sha256sum "$(basename -- "$agent")" libregex.so README.md AGENT_CONFIG.md BUILD_INFO.txt >SHA256SUMS
-)
-tar -czf "$stage/$package.tar.gz" -C "$stage" "$package"
-(
-    cd -- "$stage"
-    sha256sum "$package.tar.gz" >"$package.tar.gz.sha256"
-)
-mv -f -- "$stage/$package.tar.gz" "$root/dist/"
-mv -f -- "$stage/$package.tar.gz.sha256" "$root/dist/"
-echo "Package: $root/dist/$package.tar.gz"
+} >"$stage/$metadata/BUILD_INFO.txt" 2>&1
+cp -- "$agent" "$stage/$package"
+"$JAVA_HOME/bin/jar" uf "$stage/$package" -C "$stage" "$metadata"
+mv -f -- "$stage/$package" "$root/dist/"
+echo "Package: $root/dist/$package"

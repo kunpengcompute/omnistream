@@ -1,13 +1,14 @@
-cmake_minimum_required(VERSION 3.0)
-project(depth_boost_native)
+cmake_minimum_required(VERSION 3.16)
+project(depth_boost_native LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(JNI REQUIRED)
 find_path(PCRE2_INCLUDE_DIR pcre2.h)
-find_library(PCRE2_16_LIBRARY NAMES pcre2-16)
-if(NOT PCRE2_INCLUDE_DIR OR NOT PCRE2_16_LIBRARY)
-    message(FATAL_ERROR "PCRE2-16 development files are required (pcre2-devel or libpcre2-dev)")
+find_library(PCRE2_16_STATIC_LIBRARY NAMES libpcre2-16.a)
+if(NOT PCRE2_INCLUDE_DIR OR NOT PCRE2_16_STATIC_LIBRARY)
+    message(FATAL_ERROR "PCRE2-16 headers and a PIC static library (libpcre2-16.a) are required")
 endif()
 
 set(JNI_HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../java/target/headers" CACHE PATH
@@ -25,4 +26,5 @@ file(GLOB SRC
 add_library(regex SHARED ${SRC})
 target_compile_options(regex PRIVATE -O3 -march=armv8-a+sve+crc)
 target_include_directories(regex PRIVATE ${JNI_HEADERS_DIR} ${JNI_INCLUDE_DIRS} ${PCRE2_INCLUDE_DIR})
-target_link_libraries(regex PRIVATE ${PCRE2_16_LIBRARY})
+target_link_options(regex PRIVATE "LINKER:--exclude-libs,libpcre2-16.a")
+target_link_libraries(regex PRIVATE ${PCRE2_16_STATIC_LIBRARY})

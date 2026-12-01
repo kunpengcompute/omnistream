@@ -11,8 +11,9 @@ Java Agent 通过 JVM 系统属性`-Dagent.xxx` 配置拦截范围。
 | `agent.replaceMethods` | 配置第一类（replaceAll）替换逻辑生效的目标方法。                       |
 | `agent.lowerMethods`   | 配置第二类（toLower）替换逻辑生效的目标方法。                          |
 | `agent.blankMethods`   | 配置 `StringUtils.isBlank(CharSequence)` 替换逻辑生效的目标方法。 |
+| `agent.native.tmpdir`  | 可选，指定提取内嵌动态库的目录。默认使用 JVM 临时目录。 |
 
-这些参数都支持配置一个或多个值。配置多个值时，使用英文逗号 `,` 分隔。值前后的空格会被自动忽略。
+目标类和方法列表支持用英文逗号 `,` 分隔多个值。值前后的空格会被自动忽略。
 方法列表填写包含待替换调用的业务方法名。只配置 `agent.targets` 和 `agent.blankMethods` 也可以启用 IsBlank 加速。
 
 ## 配置示例
@@ -30,7 +31,7 @@ Java Agent 通过 JVM 系统属性`-Dagent.xxx` 配置拦截范围。
 Agent 参数优先于 JVM 系统属性。
 
 ```bash
-'-javaagent:/opt/flink-tnel-0.1-SNAPSHOT.jar=targets=com.demo.pipeline.CleanJob;blankMethods=validatePayload'
+'-javaagent:/opt/flink-tnel-0.1-SNAPSHOT-linux-aarch64.jar=targets=com.demo.pipeline.CleanJob;blankMethods=validatePayload'
 ```
 
 ## Flink 配置示例
@@ -38,7 +39,7 @@ Agent 参数优先于 JVM 系统属性。
 可以在 `flink-conf.yaml` 中通过 `env.java.opts` 或其他flink提供的JVM配置参数进行配置：
 
 ```yaml
-env.java.opts: "-javaagent:/opt/flink-tnel-0.1-SNAPSHOT.jar -Djava.library.path=/opt/ -Dagent.targets=com.demo.pipeline.CleanJob -Dagent.replaceMethods=cleanPayload -Dagent.lowerMethods=buildIndex -Dagent.blankMethods=validatePayload"
+env.java.opts: "-javaagent:/opt/flink-tnel-0.1-SNAPSHOT-linux-aarch64.jar -Dagent.targets=com.demo.pipeline.CleanJob -Dagent.replaceMethods=cleanPayload -Dagent.lowerMethods=buildIndex -Dagent.blankMethods=validatePayload"
 ```
 
 上述配置替换 `CleanJob.cleanPayload` 内的 `String.replaceAll` 调用、`CleanJob.buildIndex` 内的 `String.toLowerCase` 调用，以及
