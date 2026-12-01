@@ -29,12 +29,12 @@ bool CombinedWatermarkStatus::Remove(PartialWatermark* o)
     return false;
 }
 
-void CombinedWatermarkStatus::SetIdle(std::size_t index, bool idle)
+void CombinedWatermarkStatus::SetIdle(std::size_t index, bool idleFlag)
 {
     if (index >= partialWatermarks.size()) {
         throw std::invalid_argument("Index out of bounds");
     }
-    partialWatermarks[index]->SetIdle(idle);
+    partialWatermarks[index]->SetIdle(idleFlag);
 }
 
 bool CombinedWatermarkStatus::IsAllIdle() const

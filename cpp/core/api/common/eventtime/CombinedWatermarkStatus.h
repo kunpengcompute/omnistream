@@ -62,7 +62,7 @@ public:
 
     // Marks the input at `index` as idle or active. Mirrors the per-channel idle handling of
     // Flink's StatusWatermarkValve: an idle input is excluded from the combined (min) watermark.
-    void SetIdle(std::size_t index, bool idle);
+    void SetIdle(std::size_t index, bool idleFlag);
 
     bool IsAllIdle() const;
 

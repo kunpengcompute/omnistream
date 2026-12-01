@@ -22,6 +22,9 @@ public:
     explicit IntervalJoinCacheSerializer(int numFields);
     ~IntervalJoinCacheSerializer() override;
 
+    IntervalJoinCacheSerializer(const IntervalJoinCacheSerializer&) = delete;
+    IntervalJoinCacheSerializer& operator=(const IntervalJoinCacheSerializer&) = delete;
+
     void serialize(void* record, DataOutputSerializer& target) override;
 
     void* deserialize(DataInputView& source) override;
@@ -36,7 +39,7 @@ public:
     std::string toJson() override;
 
 private:
-    BinaryRowDataSerializer* rowSerializer;
+    BinaryRowDataSerializer* rowSerializer = nullptr;
 };
 
 #endif // OMNISTREAM_INTERVALJOINCACHESERIALIZER_H
