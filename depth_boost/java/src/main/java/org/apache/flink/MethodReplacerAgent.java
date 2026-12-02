@@ -46,11 +46,6 @@ public class MethodReplacerAgent {
                         LowerCaseHelper.class.getMethod("toLowerCaseFast", String.class)
                 );
 
-        MethodDescription blankMethod =
-                new MethodDescription.ForLoadedMethod(
-                        IsBlankHelper.class.getMethod("isBlankFast", CharSequence.class)
-                );
-
         // CRC32: in Utils class, replace Crc32.crc32(byte[],int,int) -> Crc32Helper.crc32Fast
         MethodDescription crc32Method =
                 new MethodDescription.ForLoadedMethod(
@@ -103,20 +98,7 @@ public class MethodReplacerAgent {
                                 );
                             }
 
-                    if (config.blankMethods.length > 0) {
-                        builder = builder.visit(
-                                MemberSubstitution.strict()
-                                        .method(
-                                                ElementMatchers.named("isBlank")
-                                                        .and(ElementMatchers.takesArguments(CharSequence.class))
-                                                        .and(ElementMatchers.isStatic())
-                                                        .and(ElementMatchers.isDeclaredBy(
-                                                                ElementMatchers.named("org.apache.commons.lang3.StringUtils")))
-                                        )
-                                        .replaceWith(blankMethod)
-                                        .on(namedAny(config.blankMethods))
-                        );
-                    }
+                            // Keep the original Flink isBlank calls regardless of blankMethods.
 
                             return builder;
                         }
@@ -233,8 +215,9 @@ public class MethodReplacerAgent {
         }
 
         private boolean hasTransformConfig() {
+            // blankMethods is retained for configuration compatibility only.
             return targetClasses.length > 0
-                    && (replaceMethods.length > 0 || lowerMethods.length > 0 || blankMethods.length > 0);
+                    && (replaceMethods.length > 0 || lowerMethods.length > 0);
         }
 
         private static Map<String, String> parseAgentArgs(String args) {
