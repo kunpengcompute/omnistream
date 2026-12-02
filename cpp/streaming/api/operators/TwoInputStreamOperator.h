@@ -14,6 +14,7 @@
 
 #include "StreamOperator.h"
 #include "streaming/runtime/streamrecord/StreamRecord.h"
+#include "runtime/watermark/WatermarkStatus.h"
 #include "core/include/common.h"
 
 class TwoInputStreamOperator : public StreamOperator {
@@ -47,6 +48,18 @@ public:
     {
         THROW_LOGIC_EXCEPTION("To be implemented");
     }
+
+    // Per-input idle/active watermark status propagation. Operators that combine the two input
+    // watermarks (e.g. RowTimeIntervalJoinOperator) override these to honour idle inputs; the
+    // default keeps the historical behaviour of ignoring watermark status for two-input operators.
+    virtual void ProcessWatermarkStatus1(WatermarkStatus* watermarkStatus)
+    {
+    }
+
+    virtual void ProcessWatermarkStatus2(WatermarkStatus* watermarkStatus)
+    {
+    }
+
     void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override
     {
         THROW_LOGIC_EXCEPTION("To be implemented");

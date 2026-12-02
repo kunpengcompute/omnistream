@@ -79,5 +79,7 @@ constexpr std::string_view OPERATOR_NAME_PARTITION_COMMITTER =
     "org.apache.flink.connector.file.table.stream.PartitionCommitter";
 constexpr std::string_view OPERATOR_NAME_KEYED_CO_PROCESS =
     "org.apache.flink.streaming.api.operators.co.KeyedCoProcessOperator";
+constexpr std::string_view OPERATOR_NAME_ROW_TIME_INTERVAL_JOIN =
+    "org.apache.flink.table.runtime.operators.join.KeyedCoProcessOperatorWithWatermarkDelay";
 } // namespace omnistream
 #endif // FLINK_TNEL_TABLEOPERATORCONSTANTS_H
