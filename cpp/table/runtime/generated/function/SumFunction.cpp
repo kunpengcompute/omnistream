@@ -108,7 +108,22 @@ void SumFunction::accumulate(omnistream::VectorBatch* input, const std::vector<i
 void SumFunction::setAccumulators(RowData* _acc)
 {
     sumIsNull = _acc->isNullAt(accIndex);
-    sum = sumIsNull ? 0L : *_acc->getLong(accIndex);
+    if (sumIsNull) {
+        sum = 0L;
+    } else {
+        auto typeId = LogicalType::flinkTypeToOmniTypeId(inputType);
+        switch (typeId) {
+            case DataTypeId::OMNI_INT: {
+                sum = *_acc->getInt(accIndex);
+                break;
+            }
+            case DataTypeId::OMNI_LONG: {
+                sum = *_acc->getLong(accIndex);
+                break;
+            }
+            default: LOG("Data type is not supported."); throw std::runtime_error("Data type is not supported.");
+        }
+    }
     if (consumeRetraction) {
         count0 = count0IsNull ? 0L : *_acc->getLong(accIndexCount0);
     }
@@ -202,7 +217,18 @@ void SumFunction::getAccumulators(BinaryRowData* acc)
     if (sumIsNull) {
         acc->setNullAt(accIndex);
     } else {
-        acc->setLong(accIndex, sum);
+        auto typeId = LogicalType::flinkTypeToOmniTypeId(inputType);
+        switch (typeId) {
+            case DataTypeId::OMNI_INT: {
+                acc->setInt(accIndex, static_cast<int>(sum));
+                break;
+            }
+            case DataTypeId::OMNI_LONG: {
+                acc->setLong(accIndex, sum);
+                break;
+            }
+            default: LOG("Data type is not supported."); throw std::runtime_error("Data type is not supported.");
+        }
     }
 
     if (consumeRetraction) {
@@ -219,7 +245,18 @@ void SumFunction::getValue(BinaryRowData* aggValue)
     if (sumIsNull) {
         aggValue->setNullAt(valueIndex);
     } else {
-        aggValue->setLong(valueIndex, sum);
+        auto typeId = LogicalType::flinkTypeToOmniTypeId(inputType);
+        switch (typeId) {
+            case DataTypeId::OMNI_INT: {
+                aggValue->setInt(valueIndex, static_cast<int>(sum));
+                break;
+            }
+            case DataTypeId::OMNI_LONG: {
+                aggValue->setLong(valueIndex, sum);
+                break;
+            }
+            default: LOG("Data type is not supported."); throw std::runtime_error("Data type is not supported.");
+        }
     }
 }
 

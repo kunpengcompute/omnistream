@@ -222,7 +222,17 @@ void AverageFunction::getValue(BinaryRowData* aggValue)
         aggValue->setNullAt(valueIndex);
     } else {
         long average = sum / count0;
-        aggValue->setLong(valueIndex, average);
+        switch (typeId) {
+            case DataTypeId::OMNI_INT: {
+                aggValue->setInt(valueIndex, static_cast<int>(average));
+                break;
+            }
+            case DataTypeId::OMNI_LONG: {
+                aggValue->setLong(valueIndex, average);
+                break;
+            }
+            default: LOG("Data type is not supported."); throw std::runtime_error("Data type is not supported.");
+        }
     }
 }
 
