@@ -73,6 +73,29 @@ void StreamCalcBatch::processBatch(StreamRecord* input)
                 }
             }
 
+            if (description_.value("OutputRecordType", std::string()) == "BINARY_ROW_DATA") {
+                auto projected =
+                    std::unique_ptr<BinaryRowData>(BinaryRowData::createBinaryRowDataWithMem(outputIndexes_.size()));
+                for (size_t i = 0; i < outputIndexes_.size(); ++i) {
+                    const int index = outputIndexes_[i];
+                    if (index < 0 || index >= row->getArity()) {
+                        throw std::invalid_argument("RowData projection field index out of range");
+                    }
+                    if (row->isNullAt(index)) {
+                        projected->setNullAt(i);
+                    } else if (
+                        outputTypeIds_[i] == DataTypeId::OMNI_LONG || outputTypeIds_[i] == DataTypeId::OMNI_TIMESTAMP ||
+                        outputTypeIds_[i] == DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE) {
+                        projected->setLong(i, *row->getLong(index));
+                    } else {
+                        throw std::invalid_argument("Unsupported direct local RowData projection type");
+                    }
+                }
+                projected->setRowKind(row->getRowKind());
+                timestampedCollector_->setTimestamp(input);
+                timestampedCollector_->collect(projected.release());
+                return;
+            }
             auto outputBatch =
                 std::unique_ptr<omnistream::VectorBatch>(omnistream::VectorBatch::CreateVectorBatch(1, outputTypeIds_));
             for (size_t i = 0; i < outputIndexes_.size(); i++) {
@@ -213,7 +236,12 @@ void StreamCalcBatch::open()
             exprEvaluator->ProjectFuncGeneration();
         }
     }
-    timestampedCollector_ = new TimestampedCollector(this->output);
+    const bool directRow = description_.value("OutputRecordType", std::string()) == "BINARY_ROW_DATA";
+    if (directRow && (!isSimpleProjection_ || hasFilter)) {
+        throw std::invalid_argument("Direct local RowData requires an unfiltered field projection");
+    }
+    timestampedCollector_ = new TimestampedCollector(
+        this->output, false, directRow ? RecordValueType::BINARY_ROW_DATA : RecordValueType::VECTOR_BATCH);
 }
 
 void StreamCalcBatch::close()

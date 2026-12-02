@@ -12,6 +12,8 @@
 
 #pragma once
 #include <set>
+#include "EmptyKeyWindowTimerCache.h"
+#include "EmptyWindowJoinKeyReuse.h"
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -239,6 +241,7 @@ protected:
     bool filter(RowData* leftElement, RowData* rightElement);
     InternalTimerServiceImpl<KeyType, int64_t>* internalTimerService;
     bool isNonEquiCondition;
+    EmptyKeyWindowTimerCache timerRegistrationCache_;
     std::unique_ptr<KeySelector<KeyType>> keySelectorLeft{};
     std::unique_ptr<KeySelector<KeyType>> keySelectorRight{};
 
@@ -515,6 +518,7 @@ void WindowJoinOperator<KeyType>::onEventTime(TimerHeapInternalTimer<KeyType, in
 {
     LOG("OnEventTime");
     int64_t window = timer->getNamespace();
+    timerRegistrationCache_.onTimer(window);
     this->setCurrentKey(timer->getKey());
 
     // 内存状态后端情况下，不需要手动做删除
@@ -785,17 +789,32 @@ void WindowJoinOperator<KeyType>::processElement(
         return;
     }
     // reuseWindowEndTimes_[i] = windowEndTime;
-    auto key = inputKey == nullptr ? keySelector->getKey(inputRow.get()) : *inputKey;
-
-    this->setCurrentKey(key);
+    auto installInputKey = [&] {
+        auto key = inputKey == nullptr ? keySelector->getKey(inputRow.get()) : *inputKey;
+        this->setCurrentKey(key);
+    };
+    if constexpr (KeyTypeTraits<KeyType>::isSharedRowKey) {
+        if (leftKeyIndex.empty() && rightKeyIndex.empty()) {
+            auto currentKey = this->getCurrentKey();
+            if (!CanReuseEmptyWindowJoinKey(true, currentKey)) {
+                installInputKey();
+            }
+        } else {
+            installInputKey();
+        }
+    } else {
+        installInputKey();
+    }
 
     recordState->add(windowEndTime, inputRow.get());
     if (stateType_ == omnistream::StateType::HEAP) {
         inputRow.release();
     }
 
-    internalTimerService->registerEventTimeTimer(
-        windowEndTime, TimeWindowUtil::toEpochMillsForTimer(windowEndTime - 1, shiftTimeZone));
+    timerRegistrationCache_.registerTimer(windowEndTime, leftKeyIndex.empty() && rightKeyIndex.empty(), [&] {
+        internalTimerService->registerEventTimeTimer(
+            windowEndTime, TimeWindowUtil::toEpochMillsForTimer(windowEndTime - 1, shiftTimeZone));
+    });
 }
 
 template <typename KeyType>
