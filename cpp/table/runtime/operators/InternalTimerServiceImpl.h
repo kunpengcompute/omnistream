@@ -196,9 +196,18 @@ void InternalTimerServiceImpl<K, N>::startTimerService(
 template <typename K, typename N>
 void InternalTimerServiceImpl<K, N>::registerProcessingTimeTimer(N nameSpace, int64_t time)
 {
+    // Row keys are snapshotted for the timer - see the comment on
+    // registerEventTimeTimer (reused/deleted key rows otherwise dangle or
+    // carry another key's content when the timer fires).
+    K key = keyContext->getCurrentKey();
+    if constexpr (KeyTypeTraits<K>::isRowKey) {
+        if (key != nullptr) {
+            key = key->copy();
+        }
+    }
     auto oldHead = processingTimeTimersQueue->peek();
-    bool newHead = processingTimeTimersQueue->add(
-        std::make_shared<TimerHeapInternalTimer<K, N>>(time, keyContext->getCurrentKey(), nameSpace));
+    bool newHead =
+        processingTimeTimersQueue->add(std::make_shared<TimerHeapInternalTimer<K, N>>(time, key, nameSpace));
     if (newHead) {
         int64_t nextTriggerTime = oldHead != nullptr ? oldHead->getTimestamp() : INT64_MAX;
         if (time < nextTriggerTime) {
@@ -233,8 +242,26 @@ void InternalTimerServiceImpl<K, N>::deleteProcessingTimeTimer(N nameSpace, int6
 template <typename K, typename N>
 void InternalTimerServiceImpl<K, N>::registerEventTimeTimer(N nameSpace, int64_t time)
 {
+    // The timer must carry a stable key: callers hand the current key over as
+    // a REUSED row that is rewritten per record (KeyedProcessOperator::
+    // setKeyContextElement reuses one key row for every element) or free it
+    // right after the call (vectorised user functions do
+    // ctx.setCurrentKey(keySelector->getKey(...)) and then delete the key).
+    // Storing the bare pointer would dangle or pick up another key's content
+    // by the time the timer fires and the key is restored for the callback
+    // (advanceWatermark: keyContext->setCurrentKey(timer->getKey())), so row
+    // keys are snapshotted here - Java serialises the key into the timer the
+    // same way. The snapshot is intentionally never freed: it can still be
+    // the restored current key after the fired timer is polled, matching the
+    // accepted key-outlives-timer shape of WindowJoin.
+    K key = keyContext->getCurrentKey();
+    if constexpr (KeyTypeTraits<K>::isRowKey) {
+        if (key != nullptr) {
+            key = key->copy();
+        }
+    }
     eventTimeTimersQueue->add(
-        std::make_shared<TimerHeapInternalTimer<K, N>>(time, keyContext->getCurrentKey(), nameSpace));
+        std::make_shared<TimerHeapInternalTimer<K, N>>(time, key, nameSpace));
 }
 
 template <typename K, typename N>
