@@ -1,4 +1,4 @@
-#include "org_apache_flink_ReplaceHelper.h"
+#include "com_huawei_boostkit_omnistream_ReplaceHelper.h"
 #include <jni.h>
 #define PCRE2_CODE_UNIT_WIDTH 16
 #include <pcre2.h>
@@ -289,7 +289,7 @@ bool convertJavaReplacement(
 
 }
 
-JNIEXPORT jint JNICALL Java_org_apache_flink_ReplaceHelper_nativeReplaceAll
+JNIEXPORT jint JNICALL Java_com_huawei_boostkit_omnistream_ReplaceHelper_nativeReplaceAll
         (JNIEnv *env, jclass clazz, jcharArray valueArray, jbyte coder, jlong actionCode) {
     jsize len = env->GetArrayLength(valueArray);
     jchar* data =
@@ -318,7 +318,7 @@ JNIEXPORT jint JNICALL Java_org_apache_flink_ReplaceHelper_nativeReplaceAll
     return static_cast<jint>(u16Len);
 }
 
-JNIEXPORT jstring JNICALL Java_org_apache_flink_ReplaceHelper_nativeReplaceAllGeneric
+JNIEXPORT jstring JNICALL Java_com_huawei_boostkit_omnistream_ReplaceHelper_nativeReplaceAllGeneric
         (JNIEnv *env, jclass clazz, jstring input, jstring regex, jstring replacement) {
     try {
         JavaStringChars inputText(env, input);

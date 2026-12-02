@@ -1,4 +1,4 @@
-#include "org_apache_flink_LowerCaseHelper.h"
+#include "com_huawei_boostkit_omnistream_LowerCaseHelper.h"
 #include <jni.h>
 #include <string>
 #include <vector>
@@ -133,7 +133,7 @@ void lower_sve_u8(uint8_t *data, int len) {
 
 // 单次 JNI：SVE 扫描 + （必要时）复制小写。
 // status[0]: 0=无大写（Java 零拷贝返回原串）; 1=返回值为小写后的数组; 2=含 JDK 专属字符（Java 回退 JDK）。
-JNIEXPORT jbyteArray JNICALL Java_org_apache_flink_LowerCaseHelper_nativeToLower
+JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper_nativeToLower
         (JNIEnv *env, jclass cls, jbyteArray value, jbyte coder, jintArray status) {
     jsize nbytes = env->GetArrayLength(value);
     jboolean isCopy;

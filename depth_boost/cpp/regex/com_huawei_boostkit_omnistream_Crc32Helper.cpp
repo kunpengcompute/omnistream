@@ -1,4 +1,4 @@
-#include "org_apache_flink_Crc32Helper.h"
+#include "com_huawei_boostkit_omnistream_Crc32Helper.h"
 #include <arm_acle.h>
 #include <cstdint>
 #include <cstring>
@@ -11,7 +11,7 @@
  * crc32w: CRC32 of 32-bit word
  * crc32b: CRC32 of 8-bit byte
  */
-JNIEXPORT jint JNICALL Java_org_apache_flink_Crc32Helper_nativeCrc32
+JNIEXPORT jint JNICALL Java_com_huawei_boostkit_omnistream_Crc32Helper_nativeCrc32
         (JNIEnv* env, jclass cls, jbyteArray data, jint offset, jint len)
 {
     jboolean isCopy;

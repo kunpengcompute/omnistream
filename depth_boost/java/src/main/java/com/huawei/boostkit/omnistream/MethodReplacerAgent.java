@@ -1,4 +1,4 @@
-package org.apache.flink;
+package com.huawei.boostkit.omnistream;
 
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.asm.MemberSubstitution;

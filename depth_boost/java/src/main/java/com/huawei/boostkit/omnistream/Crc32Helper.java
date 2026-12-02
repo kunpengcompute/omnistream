@@ -1,4 +1,4 @@
-package org.apache.flink;
+package com.huawei.boostkit.omnistream;
 
 /**
  * ARM SVE-accelerated CRC32 via native crc32d instruction.

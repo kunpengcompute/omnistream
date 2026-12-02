@@ -1,4 +1,4 @@
-#include "org_apache_flink_IsBlankHelper.h"
+#include "com_huawei_boostkit_omnistream_IsBlankHelper.h"
 #include <arm_sve.h>
 #include <cstddef>
 #include <cstdint>
@@ -112,7 +112,7 @@ static jboolean isBlank_latin1(const uint8_t* bytes, size_t nbytes) {
 }
 
 JNIEXPORT jboolean JNICALL
-Java_org_apache_flink_IsBlankHelper_nativeIsBlank(JNIEnv* env, jclass cls, jbyteArray value, jbyte coder) {
+Java_com_huawei_boostkit_omnistream_IsBlankHelper_nativeIsBlank(JNIEnv* env, jclass cls, jbyteArray value, jbyte coder) {
     if (!value) return JNI_TRUE;
     jsize nbytes = env->GetArrayLength(value);
     if (nbytes == 0) return JNI_TRUE;
@@ -129,7 +129,7 @@ Java_org_apache_flink_IsBlankHelper_nativeIsBlank(JNIEnv* env, jclass cls, jbyte
 }
 
 JNIEXPORT jboolean JNICALL
-Java_org_apache_flink_IsBlankHelper_nativeIsBlankChars(JNIEnv* env, jclass cls, jcharArray value) {
+Java_com_huawei_boostkit_omnistream_IsBlankHelper_nativeIsBlankChars(JNIEnv* env, jclass cls, jcharArray value) {
     if (!value) return JNI_TRUE;
     jsize nchars = env->GetArrayLength(value);
     if (nchars == 0) return JNI_TRUE;

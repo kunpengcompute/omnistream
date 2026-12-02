@@ -89,7 +89,7 @@ cp -- "$pcre2_license" "$stage/$metadata/PCRE2-LICENSE.txt"
     cd -- "$stage"
     "$JAVA_HOME/bin/jar" xf "$agent" META-INF/MANIFEST.MF
 )
-grep -q '^Premain-Class: org.apache.flink.MethodReplacerAgent' "$stage/META-INF/MANIFEST.MF"
+grep -q '^Premain-Class: com.huawei.boostkit.omnistream.MethodReplacerAgent' "$stage/META-INF/MANIFEST.MF"
 
 {
     date -u +%FT%TZ
