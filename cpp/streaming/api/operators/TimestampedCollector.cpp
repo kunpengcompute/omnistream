@@ -1,24 +1,25 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #include "TimestampedCollector.h"
 #include "basictypes/Object.h"
 
-TimestampedCollector::TimestampedCollector(Output* output, bool isDataStream)
+TimestampedCollector::TimestampedCollector(Output* output, bool isDataStream, RecordValueType valueType)
     : output_(output),
-      isDataStream(isDataStream)
+      isDataStream(isDataStream),
+      valueType_(valueType)
 {
     reuse = new StreamRecord();
     tag_ = StreamElementTag::TAG_REC_WITH_TIMESTAMP;
-    hasTimestamp_ = true;
     timestamp_ = 0L;
 }
 
@@ -41,6 +42,7 @@ void TimestampedCollector::collect(void* value)
     } else {
         auto* record = new StreamRecord(value);
         record->setTimestamp(timestamp_);
+        record->setValueType(valueType_);
         output_->collect(record);
     }
 }
@@ -86,6 +88,5 @@ void TimestampedCollector::setAbsoluteTimestamp(int64_t timestamp)
 
 void TimestampedCollector::eraseTimestamp()
 {
-    hasTimestamp_ = false;
     tag_ = StreamElementTag::TAG_REC_WITHOUT_TIMESTAMP;
 }

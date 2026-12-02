@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #include "OmniSourceStreamTask.h"
@@ -65,11 +66,25 @@ void OmniSourceStreamTask::runSourceInThread()
         }
         mainOperator->run(lockObject_.get());
 
+        if (sourceCancelRequested_.load()) {
+            INFO_RELEASE(
+                "OmniSourceStreamTask cancel observed before CompleteProcessing; skip normal source completion");
+            return;
+        }
         CompleteProcessing();
 
+        if (sourceCancelRequested_.load()) {
+            INFO_RELEASE(
+                "OmniSourceStreamTask cancel observed after CompleteProcessing; skip source-completion mailbox");
+            return;
+        }
         auto completionMail = std::make_shared<VoidFunctionRunnable>([this]() { mailboxProcessor_->suspend(); });
         mainMailboxExecutor_->execute(completionMail, "Source completion");
     } catch (const std::exception&) {
+        if (sourceCancelRequested_.load()) {
+            INFO_RELEASE("OmniSourceStreamTask cancel observed on exception path; suppress source-error mailbox");
+            return;
+        }
         const auto exception = std::current_exception();
         auto errorMail = std::make_shared<VoidFunctionRunnable>(
             [this, exception]() { mailboxProcessor_->reportThrowable(exception); });
@@ -109,9 +124,10 @@ const std::string OmniSourceStreamTask::getName() const
 
 void OmniSourceStreamTask::cancel()
 {
-    // Cancel the writer first: the source thread may be blocked waiting for output buffers, and
-    // only cancelling the writer releases it. Joining before that would wait on a thread that
-    // cannot exit until this call runs. Null until postConstruct() runs, so guard the deref.
+    if (sourceCancelRequested_.exchange(true)) {
+        return;
+    }
+
     if (recordWriter_) {
         recordWriter_->cancel();
     }
@@ -126,7 +142,10 @@ void OmniSourceStreamTask::cancel()
     if (sourceThread_ && sourceThread_->joinable()) {
         sourceThread_->join();
     }
-    OmniStreamTask::cancel();
+
+    if (mailboxProcessor_) {
+        mailboxProcessor_->suspend();
+    }
 }
 
 OmniSourceStreamTask::~OmniSourceStreamTask()

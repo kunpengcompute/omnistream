@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #ifndef FLINK_TNEL_STREAMINGRUNTIMECONTEXT_H
@@ -45,6 +46,14 @@ public:
     omnistream::StateType getStateType() const
     {
         return keyedStateStore->getStateType();
+    }
+
+    // Only a fresh task with a state manager and no restore may skip the
+    // first backend lookup. Unknown contexts must rebuild derived metadata.
+    bool startsWithEmptyKeyedState() const
+    {
+        auto manager = environment == nullptr ? nullptr : environment->getTaskStateManager();
+        return manager != nullptr && !manager->hasJobManagerTaskRestore();
     }
 
     // This does not exist in Flink, flink send environment from constructor

@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #include "BufferWritingResultPartition.h"
@@ -18,6 +19,7 @@
 #include <vector>
 #include <core/utils/ByteBuffer.h>
 #include <streaming/runtime/streamrecord/StreamRecord.h>
+#include <streaming/runtime/streamrecord/StreamRecordHelper.h>
 #include <streaming/api/watermark/Watermark.h>
 
 #include "PipelinedSubpartition.h"
@@ -194,7 +196,9 @@ void BufferWritingResultPartition::emitRecord(void* record, int targetSubpartiti
         if (element->getTag() == StreamElementTag::TAG_REC_WITH_TIMESTAMP ||
             element->getTag() == StreamElementTag::TAG_REC_WITHOUT_TIMESTAMP) {
             auto* sqlRecord = static_cast<StreamRecord*>(element);
-            auto* batch = static_cast<VectorBatch*>(sqlRecord->getValue());
+            auto* batch = sqlRecord->getValueType() == RecordValueType::VECTOR_BATCH
+                              ? static_cast<VectorBatch*>(sqlRecord->getValue())
+                              : nullptr;
             if (batch != nullptr && batch->getSizeInBytes() > MAX_SQL_BATCH_BYTES) {
                 const int rowCount = batch->GetRowCount();
                 if (rowCount <= 1) {
@@ -355,8 +359,10 @@ BufferBuilder* BufferWritingResultPartition::appendUnicastDataForNewRecord(void*
                 case StreamElementTag::TAG_REC_WITH_TIMESTAMP:
                 case StreamElementTag::TAG_REC_WITHOUT_TIMESTAMP: {
                     auto* streamRecord = static_cast<StreamRecord*>(element);
-                    auto* vectorBatch = static_cast<omnistream::VectorBatch*>(streamRecord->getValue());
-                    bytes = vectorBatch == nullptr ? 0 : static_cast<uint64_t>(vectorBatch->getSizeInBytes());
+                    // The payload is either a VectorBatch or a BinaryRowData, depending on the
+                    // record value type. Casting it to a VectorBatch unconditionally would read
+                    // unrelated memory for row data records and produce a bogus size.
+                    bytes = StreamRecordHelper::getRecordSizeInBytes(streamRecord);
                     break;
                 }
                 case StreamElementTag::TAG_WATERMARK: bytes = sizeof(int64_t); break;

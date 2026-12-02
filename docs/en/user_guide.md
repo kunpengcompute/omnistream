@@ -10,7 +10,7 @@ Required software has been installed. For details about how to install the softw
 
 ### SQL Operator and Expression Support<a name="ZH-CN_TOPIC_0000002549640813"></a>
 
-This section describes the scope, restrictions, and usage rules of SQL operators and expressions (including data types) supported by the OmniStream Flink Native feature in Flink versions 1.16.3, 1.17.1, and 1.20.0.
+This section describes the scope, restrictions, and usage rules of SQL operators and expressions (including data types) supported by the OmniStream Flink Native feature in Flink version 1.16.3.
 
 [**Table 2** Supported operators](#supported-operators) and [**Table 3** Supported expressions](#supported-expressions) list the operators, expressions, and functions supported by OmniStream. [**Table 1** Meanings of the symbols](#meanings-of-the-symbols) lists the symbols indicating whether the operators and expressions are supported.
 

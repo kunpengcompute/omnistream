@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #include "OmniTask.h"
@@ -200,6 +201,10 @@ void OmniTask::closeRocksDBSharedResources()
 
 void OmniTask::cancel()
 {
+    if (cancelRequested_.exchange(true)) {
+        return;
+    }
+    INFO_RELEASE("OmniTask::cancel starting, task name: " << taskNameWithSubtask_);
     if (invokable_ != nullptr) {
         invokable_->cancel();
     }
@@ -328,14 +333,17 @@ void OmniTask::doRun(long streamTaskAddress)
     //  finalization of a successful execution
     // ----------------------------------------------------------------
 
-    // finish the produced partitions. if this fails, we consider the execution failed.
-    for (auto& partitionWriter : consumableNotifyingPartitionWriters) {
-        if (partitionWriter) {
-            LOG_INFO_IMP(partitionWriter->toString() << "Finished");
-            partitionWriter->finish();
-        } else {
-            LOG_INFO_IMP("Error: partitionWriter is null");
+    if (!cancelRequested_.load()) {
+        for (auto& partitionWriter : consumableNotifyingPartitionWriters) {
+            if (partitionWriter) {
+                LOG_INFO_IMP(partitionWriter->toString() << "Finished");
+                partitionWriter->finish();
+            } else {
+                LOG_INFO_IMP("Error: partitionWriter is null");
+            }
         }
+    } else {
+        INFO_RELEASE("Skip finishing result partitions for canceled task " << taskNameWithSubtask_);
     }
 
     LOG_INFO_IMP("[TaskState][End]  Task Name : [" << taskNameWithSubtask_ << "]");
@@ -388,14 +396,17 @@ void OmniTask::DoRunInvoke(long streamTaskAddress)
     //  finalization of a successful execution
     // ----------------------------------------------------------------
 
-    // finish the produced partitions. if this fails, we consider the execution failed.
-    for (auto& partitionWriter : consumableNotifyingPartitionWriters) {
-        if (partitionWriter) {
-            LOG_INFO_IMP(partitionWriter->toString() << "Finished");
-            partitionWriter->finish();
-        } else {
-            LOG_INFO_IMP("Error: partitionWriter is null");
+    if (!cancelRequested_.load()) {
+        for (auto& partitionWriter : consumableNotifyingPartitionWriters) {
+            if (partitionWriter) {
+                LOG_INFO_IMP(partitionWriter->toString() << "Finished");
+                partitionWriter->finish();
+            } else {
+                LOG_INFO_IMP("Error: partitionWriter is null");
+            }
         }
+    } else {
+        INFO_RELEASE("Skip finishing result partitions for canceled task " << taskNameWithSubtask_);
     }
     INFO_RELEASE("OmniTask::DoRunInvoke ending, task name: " << taskNameWithSubtask_);
 }

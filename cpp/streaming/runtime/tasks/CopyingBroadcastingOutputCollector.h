@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #ifndef COPYINGBROADCASTINGOUTPUTCOLLECTOR_H
@@ -15,6 +16,7 @@
 #include <streaming/runtime/streamrecord/StreamRecordHelper.h>
 #include "WatermarkGaugeExposingOutput.h"
 #include "table/data/Row.h"
+#include "table/typeutils/BinaryRowDataSerializer.h"
 
 namespace omnistream {
 class VectorBatchCopyingBroadcastingOutputCollector : public WatermarkGaugeExposingOutput {
@@ -24,13 +26,14 @@ public:
 
     void collect(void* record) override
     {
+        auto streamRecord = reinterpret_cast<StreamRecord*>(record);
+        long timestamp = streamRecord->getTimestamp();
+        auto value = streamRecord->getValue();
+
         LOG(" VectorBatchCopyingBroadcastingOutputCollector collect >>>>>>>>");
         for (size_t i = 0; i < outputs.size() - 1; i++) {
             auto output = outputs[i];
-            auto streamRecord = reinterpret_cast<StreamRecord*>(record);
             if (streamRecord->hasExternalRow()) {
-                long timestamp = streamRecord->getTimestamp();
-                auto value = streamRecord->getValue();
                 auto row = reinterpret_cast<Row*>(value);
                 auto copyRow =
                     new Row(row->getKind(), row->getFieldByPosition(), row->getFieldByName(), row->getPositionByName());
@@ -41,9 +44,28 @@ public:
                 delete row;
                 delete streamRecord;
             } else {
-                StreamRecord* copyRecord = StreamRecordHelper::deepCopyVectorBatch(streamRecord);
-                copyRecord->setTag(streamRecord->getTag());
-                output->collect(copyRecord);
+                if (streamRecord->getValueType() == RecordValueType::JOINED_ROW_DATA) {
+                    LOG("collect JOINED_ROW_DATA"); // TODO: JoinROWDATA havent been fully supported.
+                    auto copyRow =
+                        BinaryRowDataSerializer::joinedRowToBinaryRow(reinterpret_cast<JoinedRowData*>(value));
+                    auto copyStreamRecord = new StreamRecord(copyRow, timestamp);
+                    copyStreamRecord->setTag(streamRecord->getTag());
+                    copyStreamRecord->setValueType(RecordValueType::BINARY_ROW_DATA);
+                    output->collect(copyStreamRecord);
+                } else if (streamRecord->getValueType() == RecordValueType::BINARY_ROW_DATA) {
+                    LOG("collect binary row data");
+                    auto copyRow = reinterpret_cast<BinaryRowData*>(value)->copy();
+                    auto copyStreamRecord = new StreamRecord(copyRow, timestamp);
+                    copyStreamRecord->setTag(streamRecord->getTag());
+                    copyStreamRecord->setValueType(RecordValueType::BINARY_ROW_DATA);
+                    output->collect(copyStreamRecord);
+                } else { // vectorbatch
+                    LOG("collect vector batch");
+                    StreamRecord* copyRecord = StreamRecordHelper::deepCopyVectorBatch(streamRecord);
+                    copyRecord->setTag(streamRecord->getTag());
+                    copyRecord->setValueType(streamRecord->getValueType());
+                    output->collect(copyRecord);
+                }
             }
         }
         if (!outputs.empty()) {

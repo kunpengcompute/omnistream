@@ -1,3 +1,15 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ */
+
 #include "streaming/api/operators/StreamCalcBatch.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -978,4 +990,36 @@ TEST(StreamCalcBatchTest, DISABLED_RegexpExtractNullTest)
     vb_expected->Get(0)->SetNull(1);
 
     EXPECT_TRUE(omniruntime::TestUtil::VecBatchMatch(outputRecord, vb_expected));
+}
+
+TEST(StreamCalcBatchTest, BinaryRowProjectionPreservesNullsTypesAndTimestamp)
+{
+    auto description = json::parse(R"({"inputTypes":["BIGINT","INT","BOOLEAN","VARCHAR"],
+        "outputTypes":["VARCHAR","INT","BOOLEAN","BIGINT"],"InputRecordType":"BINARY_ROW_DATA",
+        "indices":[{"exprType":"FIELD_REFERENCE","dataType":15,"colVal":3},
+        {"exprType":"FIELD_REFERENCE","dataType":1,"colVal":1},
+        {"exprType":"FIELD_REFERENCE","dataType":4,"colVal":2},
+        {"exprType":"FIELD_REFERENCE","dataType":2,"colVal":0}],"condition":null})");
+    BatchOutputTest output;
+    StreamCalcBatch op(description, &output);
+    op.open();
+    auto* row = BinaryRowData::createBinaryRowDataWithMem(4);
+    row->setNullAt(0);
+    row->setInt(1, 7);
+    row->setBool(2, true);
+    row->setNullAt(3);
+    row->setRowKind(RowKind::UPDATE_AFTER);
+    auto* input = new StreamRecord(row, 1234L);
+    input->setValueType(RecordValueType::BINARY_ROW_DATA);
+    op.processBatch(input);
+    auto result = std::unique_ptr<omnistream::VectorBatch>(output.getVectorBatch());
+    auto record = std::unique_ptr<StreamRecord>(output.getStreamRecord());
+    ASSERT_EQ(result->GetRowCount(), 1);
+    EXPECT_TRUE(result->Get(0)->IsNull(0));
+    EXPECT_EQ(static_cast<omniruntime::vec::Vector<int32_t>*>(result->Get(1))->GetValue(0), 7);
+    EXPECT_TRUE(static_cast<omniruntime::vec::Vector<bool>*>(result->Get(2))->GetValue(0));
+    EXPECT_TRUE(result->Get(3)->IsNull(0));
+    EXPECT_EQ(result->getRowKind(0), RowKind::UPDATE_AFTER);
+    EXPECT_EQ(result->getTimestamp(0), 1234L);
+    EXPECT_EQ(record->getTimestamp(), 1234L);
 }

@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #include <iostream>
@@ -19,7 +20,6 @@ BinaryRowData::BinaryRowData(int arity) : RowData(RowData::BinaryRowDataID), Bin
 {
     nullBitsSizeInBytes_ = calculateBitSetWidthInBytes(arity);
     types.resize(arity);
-    rawValues_.resize(arity);
 }
 
 BinaryRowData::BinaryRowData(int arity, int length) : RowData(RowData::BinaryRowDataID), BinarySection(), arity_(arity)
@@ -28,7 +28,6 @@ BinaryRowData::BinaryRowData(int arity, int length) : RowData(RowData::BinaryRow
     memoryBuffer = new uint8_t[length]();
     nullBitsSizeInBytes_ = calculateBitSetWidthInBytes(arity);
     types.resize(arity);
-    rawValues_.resize(arity);
     bufferCapacity = length;
     sizeInBytes_ = length;
 }
@@ -487,6 +486,10 @@ void* BinaryRowData::getRawValue(int pos)
     if (payloadStart > static_cast<uint64_t>(bufferCapacity) ||
         rawSize > static_cast<uint64_t>(bufferCapacity) - payloadStart || payloadStart + rawSize > sectionEnd) {
         throw std::runtime_error("BinaryRowData RAW value has invalid offset/size");
+    }
+    // 普通字段行不分配 RAW 缓存。
+    if (rawValues_.empty()) {
+        rawValues_.resize(arity_);
     }
     rawValues_[pos] = std::make_shared<BinaryRawValueData>(memoryBuffer + payloadStart, static_cast<size_t>(rawSize));
     return rawValues_[pos].get();

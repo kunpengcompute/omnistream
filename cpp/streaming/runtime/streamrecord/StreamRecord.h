@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #ifndef FLINK_TNEL_STREAMRECORD_H
@@ -15,7 +16,14 @@
 #include <cstdint>
 #include <functional>
 #include "StreamElement.h"
-
+enum class RecordValueType : uint8_t {
+    UNKNOWN = 0,
+    VECTOR_BATCH = 1,
+    OBJECT = 2,
+    BINARY_ROW_DATA = 3,
+    JOINED_ROW_DATA = 4,
+    EXTERNAL_ROW = 5
+};
 class StreamRecord : public StreamElement {
 public:
     StreamRecord();
@@ -45,10 +53,18 @@ public:
     {
         return this->hasExternalRow_;
     }
+    RecordValueType getValueType() const
+    {
+        return valueType_;
+    }
+    void setValueType(RecordValueType valueType)
+    {
+        valueType_ = valueType;
+    }
 
 private:
     long timestamp_;
-    bool hasTimestamp_;
+    RecordValueType valueType_ = RecordValueType::VECTOR_BATCH;
     bool hasExternalRow_ = false;
 };
 

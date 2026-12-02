@@ -1,17 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
+
 #pragma once
 #include <atomic>
 #include "LocalInputChannel.h"
 #include "table/utils/VectorBatchDeserializationUtils.h"
+#include "table/utils/BinaryRowDataSerializationUtils.h"
 #include <optional>
 #include <memory>
 #include <queue>
@@ -43,7 +46,7 @@ public:
         int sequenceNumber,
         const std::shared_ptr<OriginalNetworkBufferRecycler>& originalNetworkBufferRecycle);
     std::optional<BufferAndAvailability> getNextBuffer() override;
-    std::shared_ptr<ObjectSegment> DoDataDeserializationResult(uint8_t*& buffer);
+    std::shared_ptr<ObjectSegment> DoDataDeserializationResult(uint8_t*& buffer, int bufferLength);
     void notifyRemoteDataAvailableForNetworkBuffer(
         long bufferAddress,
         int bufferLength,

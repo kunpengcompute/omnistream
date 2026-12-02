@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #include "OmniLocalChannelReader.h"
@@ -220,6 +221,11 @@ int OmniLocalChannelReader::calculateTotalRows(ObjectSegment* objectSegment, int
         StreamElement* streamElement = objectSegment->getObject(i);
         if (dynamic_cast<StreamRecord*>(streamElement)) {
             auto* streamRecord = dynamic_cast<StreamRecord*>(streamElement);
+            if (streamRecord->getValueType() == RecordValueType::BINARY_ROW_DATA) {
+                // A binary row record already carries exactly one row.
+                totalRow += 1;
+                continue;
+            }
             auto* element = static_cast<VectorBatch*>(streamRecord->getValue());
             totalRow += element->GetRowCount();
         } else if (dynamic_cast<Watermark*>(streamElement)) {
@@ -246,7 +252,7 @@ void OmniLocalChannelReader::setRowDataToPtr(
     valueOutputSerializer->setBackendBuffer(valueOutputBufferStatus);
     StreamRecord streamRecord;
     streamRecord.setValue(binaryRowData);
-    if (element->getTimestamps() != nullptr) {
+    if (element != nullptr && element->getTimestamps() != nullptr) {
         streamRecord.setTimestamp(element->getTimestamp(index));
     }
     valueOutputSerializer->setPosition(4);
@@ -258,9 +264,9 @@ void OmniLocalChannelReader::setRowDataToPtr(
         reinterpret_cast<uint64_t>(valueOutputSerializer->getData());
     position += 8;
 
-    INFO_RELEASE(
-        " length is " << valueOutputSerializer->length() << " data ptr is "
-                      << reinterpret_cast<uint64_t>(valueOutputSerializer->getData()));
+    // INFO_RELEASE(
+    //     " length is " << valueOutputSerializer->length() << " data ptr is "
+    //                   << reinterpret_cast<uint64_t>(valueOutputSerializer->getData()));
 
     valueOutputBufferStatus->ownership = 0;
     delete valueOutputSerializer;
@@ -290,6 +296,12 @@ void OmniLocalChannelReader::WrapBufferInfoIntoBinaryRowDataInfo(
         StreamElement* streamElement = objectSegment->getObject(i);
         if (dynamic_cast<StreamRecord*>(streamElement)) {
             auto* streamRecord = dynamic_cast<StreamRecord*>(streamElement);
+            if (streamRecord->getValueType() == RecordValueType::BINARY_ROW_DATA) {
+                // The record already is a row, it only has to be serialized.
+                auto* rowData = static_cast<BinaryRowData*>(streamRecord->getValue());
+                setRowDataToPtr(rowData, dataResultContainer, position, 0, nullptr, 0);
+                continue;
+            }
             auto* element = static_cast<VectorBatch*>(streamRecord->getValue());
             auto vectorBatchRow = element->GetRowCount();
             vectorBatchCol = element->GetVectorCount();

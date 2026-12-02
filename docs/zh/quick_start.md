@@ -460,13 +460,296 @@ OmniStream是鲲鹏BoostKit大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0
 
     执行结果如图。
 
-    ![OmniStream Native日志](figures/quick-start/omnistream-native-log.png)
+    ```bash
+    java -version
+    ```
+
+    执行结果如图：
+
+    ![JDK版本信息](figures/quick-start/jdk-version.png)
+
+### 6. 安装Flink
+
+1) 安装命令如下。
+
+    ```bash
+    mkdir -p /usr/local
+    cd /usr/local
+    FLINK_TAR="flink-1.16.3-bin-scala_2.12.tgz"
+    wget --no-check-certificate "https://mirrors.huaweicloud.com/apache/flink/flink-1.16.3/${FLINK_TAR}"
+    FLINK_DIR=$(tar -tf "${FLINK_TAR}" | head -1 | cut -d/ -f1)
+    tar -zxf "${FLINK_TAR}"
+    chown -R root:root "/usr/local/${FLINK_DIR}"
+    ln -sfn "/usr/local/${FLINK_DIR}" /usr/local/flink
+    rm -f "${FLINK_TAR}"
+    echo 'export FLINK_HOME=/usr/local/flink' >> /etc/profile
+    source /etc/profile
+    ```
+
+2) 下载JSON和Gson依赖。
+
+    ```bash
+    cd "$FLINK_HOME/lib"
+    wget --no-check-certificate https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar
+    wget --no-check-certificate https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar
+    ```
+
+3) 检查依赖是否下载成功。
+
+    ```bash
+    ls -la "$FLINK_HOME/lib" | grep -E "json|gson"
+    ```
+
+    检查结果如图。
+
+    ![Flink的JSON和Gson依赖](figures/quick-start/flink-json-gson-libs.png)
+
+4) 验证Flink是否安装成功。
+
+    ```bash
+    "$FLINK_HOME/bin/flink" --version
+    ```
+
+    检查结果如图。
+
+    ![Flink版本信息](figures/quick-start/flink-version.png)
+
+### 7. 安装OmniStream和依赖库
+
+1) 从[OmniStream发布页面](https://gitcode.com/openeuler/OmniStream/releases)下载以下软件包（以OmniStream 1.5.0版本为例）。
+
+    - BoostKit-omniruntime-omnistream-1.5.0.zip
+    - Dependency_library_OmniStream.zip
+
+    创建软件包存放目录`/opt/omnistream-packages`：
+
+    ```bash
+    mkdir -p /opt/omnistream-packages
+    ```
+
+    从发布页面下载上述两个软件包，保存到`/opt/omnistream-packages`目录后解压：
+
+    ```bash
+    cd /opt/omnistream-packages
+    unzip BoostKit-omniruntime-omnistream-1.5.0.zip
+    unzip Dependency_library_OmniStream.zip
+    ```
+
+2) 安装依赖库。
+
+    ```bash
+    DEPENDENCY_DIR=$(find /opt/omnistream-packages -type d -name Dependency_library_Default -print -quit)
+    test -n "${DEPENDENCY_DIR}"
+    mkdir -p /opt/Dependency_library
+    cp -rf "${DEPENDENCY_DIR}/"* /opt/Dependency_library/
+    chmod -R 550 /opt/Dependency_library/*
+    ```
+
+    检查依赖库。
+
+    ```bash
+    ls -la /opt/Dependency_library
+    ```
+
+    应看到如下包。
+
+    ![OmniStream依赖库](figures/quick-start/dependency-libraries.png)
+
+3) 安装OmniStream。
+
+    ```bash
+    OMNISTREAM_DIR=$(find /opt/omnistream-packages -type d -name OmniStream_Default -print -quit)
+    test -n "${OMNISTREAM_DIR}"
+    mkdir -p /usr/local/OmniStream
+    cp -rf "${OMNISTREAM_DIR}/"* /usr/local/OmniStream/
+    chmod -R 550 /usr/local/OmniStream/*
+    ```
+
+    执行以下命令检查OmniStream文件：
+
+    ```bash
+    ls -la /usr/local/OmniStream
+    ```
+
+    应看到如下包。
+
+    ![OmniStream安装文件](figures/quick-start/omnistream-files.png)
+
+4) 配置动态库搜索路径。
+
+    ```bash
+    echo 'export LD_LIBRARY_PATH=/opt/Dependency_library:/usr/local/OmniStream:$LD_LIBRARY_PATH' >> /etc/profile
+    source /etc/profile
+    ```
+
+5) 检查`libboostkit-omnistream.so.1.5.0`的依赖是否完整。
+
+    ```bash
+    ldd /usr/local/OmniStream/libboostkit-omnistream.so.1.5.0 | grep "not found"
+    ```
 
     > ![](public_sys-resources/icon-note.gif) **说明：**
     >
     > 日志中出现`OmniTask::DoRunInvoke welcome to native`，表示该日志对应的任务已进入 OmniStream Native（C++）侧执行。请核对日志时间，确认记录来自本次 Q0 验证，并结合上一步的作业结果判断本次验证是否通过。
 
-## OmniStream 常见问题
+### 8. 配置Flink
+
+1) 编辑Flink配置脚本。
+
+    ```bash
+    vi "$FLINK_HOME/bin/config.sh"
+    ```
+
+    找到`constructFlinkClassPath`函数，在函数末尾注释原有的`echo`命令，并添加以下内容。
+
+    ```bash
+    # echo "$FLINK_CLASSPATH""$FLINK_DIST"
+    PATCH=/usr/local/OmniStream/boostkit-omniadaptor-flink-1.5.0.jar
+    echo $PATCH:"$FLINK_CLASSPATH""$FLINK_DIST"
+    ```
+
+    按`Esc`键，输入`:wq`，按`Enter`键保存并退出。
+
+    修改后的配置示意如图。
+
+    ![Flink类路径配置](figures/quick-start/flink-classpath-config.png)
+
+2) 编辑Flink配置文件。
+
+    ```bash
+    vi "$FLINK_HOME/conf/flink-conf.yaml"
+    ```
+
+    在文件末尾添加以下配置。
+
+    ```yaml
+    env.java.opts: -Djava.library.path=/usr/local/OmniStream:/opt/Dependency_library --add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.io=ALL-UNNAMED --add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.util.concurrent=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/sun.security.ssl=ALL-UNNAMED --add-exports java.base/sun.net.dns=ALL-UNNAMED --add-exports java.base/sun.net.util=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.lang.invoke=ALL-UNNAMED --add-opens java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens java.base/java.nio=ALL-UNNAMED --add-opens java.base/java.math=ALL-UNNAMED --add-opens java.base/java.text=ALL-UNNAMED --add-opens java.base/java.time=ALL-UNNAMED
+    ```
+
+    按`Esc`键，输入`:wq`，按`Enter`键保存并退出。
+
+    > ![](public_sys-resources/icon-notice.gif) **须知：**
+    >
+    > 该配置必须位于同一行中，不能将参数拆分为多行。
+
+    修改后的配置示意如图。
+
+    ![Flink JVM参数配置](figures/quick-start/flink-jvm-options.png)
+
+### 9. 安装Nexmark
+
+1) 执行以下命令安装。
+
+    ```bash
+    cd /usr/local
+    wget --no-check-certificate https://github.com/nexmark/nexmark/releases/download/v0.2.0/nexmark-flink.tgz
+    tar -zxf nexmark-flink.tgz
+    mv nexmark-flink nexmark
+    chown -R root:root /usr/local/nexmark
+    rm -f nexmark-flink.tgz
+    cp /usr/local/nexmark/lib/nexmark-flink-0.2-SNAPSHOT.jar "$FLINK_HOME/lib/"
+    ```
+
+2) 编辑Nexmark配置脚本。
+
+    ```bash
+    vi /usr/local/nexmark/bin/config.sh
+    ```
+
+    在文件末尾添加以下配置。
+
+    ```bash
+    export JAVA_TOOL_OPTIONS="-Djava.library.path=/usr/local/OmniStream:/opt/Dependency_library --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/sun.security.ssl=ALL-UNNAMED --add-exports=java.base/sun.net.dns=ALL-UNNAMED --add-exports=java.base/sun.net.util=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/java.math=ALL-UNNAMED --add-opens=java.base/java.text=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED"
+    ```
+
+    按`Esc`键，输入`:wq`，按`Enter`键保存并退出。
+
+    > ![](public_sys-resources/icon-notice.gif) **须知：**
+    >
+    > 该配置必须位于同一行中，不能将参数拆分为多行。
+
+    修改后的配置示意如图。
+
+    ![Nexmark JVM参数配置](figures/quick-start/nexmark-jvm-options.png)
+
+## 快速开始
+
+启动Flink并初始化Nexmark，执行Q0用例验证OmniStream是否生效。
+
+### 1. 启动Flink
+
+1) 执行以下命令启动。
+
+    ```bash
+    source /etc/profile
+    "$FLINK_HOME/bin/start-cluster.sh"
+    ```
+
+2) 检查Flink进程。
+
+    ```bash
+    jps
+    ```
+
+    Flink进程检查结果如图。
+
+    ![Flink进程](figures/quick-start/flink-processes.png)
+
+    > ![](public_sys-resources/icon-note.gif) **说明：**
+    >
+    > 输出中包含`StandaloneSessionClusterEntrypoint`和`TaskManagerRunner`，表示Flink启动成功。
+
+### 2. 初始化Nexmark
+
+1) 初始化命令如下。
+
+    ```bash
+    bash /usr/local/nexmark/bin/setup_cluster.sh
+    ```
+
+2) 检查进程。
+
+    ```bash
+    jps
+    ```
+
+    初始化进程检查结果如图。
+
+    ![Nexmark指标采集进程](figures/quick-start/nexmark-process.png)
+
+    > ![](public_sys-resources/icon-note.gif) **说明：**
+    >
+    > 输出中包含`CpuMetricSender`，表示Nexmark初始化成功。
+
+### 3. 执行Nexmark的Q0用例
+
+输入以下命令。
+
+```bash
+bash /usr/local/nexmark/bin/run_query.sh q0
+```
+
+执行结果如图。
+
+![Nexmark Q0执行结果](figures/quick-start/nexmark-q0-result.png)
+
+### 4. 验证OmniStream是否生效
+
+输入以下命令。
+
+```bash
+grep "welcome to native" "$FLINK_HOME"/log/*
+```
+
+执行结果如图。
+
+![OmniStream Native日志](figures/quick-start/omnistream-native-log.png)
+
+> ![](public_sys-resources/icon-note.gif) **说明：**
+>
+> 日志中出现`OmniTask::DoRunInvoke welcome to native`，表示OmniStream已经成功启用。
+
+## 常见问题
 
 安装和验证过程中可能遇到以下问题。
 
@@ -478,7 +761,7 @@ Flink启动后未找到对应的Flink进程
 
 **回答**
 
-执行`ldd /usr/local/OmniStream/libtnel.so | grep "not found"`检查动态库依赖，安装缺失依赖。
+执行`ldd /usr/local/OmniStream/libboostkit-omnistream.so.1.5.0 | grep "not found"`检查动态库依赖，安装缺失依赖。
 
 ### Flink日志提示无法解析配置
 

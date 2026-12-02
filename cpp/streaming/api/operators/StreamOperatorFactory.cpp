@@ -1,12 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
  */
 
 #include <stdexcept>
@@ -425,7 +426,7 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         opDescriptionJSON.contains("processFunction") &&
         opDescriptionJSON["processFunction"] == "AppendOnlyTopNFunction") {
         LOG("AppendOnlyTopNFunction description: " << opConfig.getDescription());
-        AbstractTopNFunction<RowData*>* func = new AppendOnlyTopNFunction<RowData*>(opDescriptionJSON);
+        AbstractTopNFunction<RowData*>* func = new AppendOnlyTopNFunction<RowData*>(opDescriptionJSON, true, true);
         auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
         op->setup(std::move(task));
         op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
@@ -913,6 +914,28 @@ StreamOperator* StreamOperatorFactory::CreateCommitOp(
 
     auto* op = new CommitterOperator(processingTimeService, isBatch, true);
     op->setup(std::move(task));
+    if (opDescriptionJSON.contains("kafkaProducerConfig")) {
+        std::unique_ptr<RdKafka::Conf> producerConfig(RdKafka::Conf::create(RdKafka::Conf::CONF_GLOBAL));
+        for (const auto& element : opDescriptionJSON["kafkaProducerConfig"].items()) {
+            const auto iter = ProducerConfig.find(element.key());
+            if (iter != ProducerConfig.end() && !iter->second.empty()) {
+                std::string errorString;
+                if (producerConfig->set(iter->second, element.value().get<std::string>(), errorString) !=
+                    RdKafka::Conf::CONF_OK) {
+                    throw std::runtime_error("Kafka committer config " + element.key() + ": " + errorString);
+                }
+            }
+        }
+        for (const auto& pair : ConfigLoader::GetKafkaProducerConfig()) {
+            if (pair.first != "max.push.records") {
+                std::string errorString;
+                if (producerConfig->set(pair.first, pair.second, errorString) != RdKafka::Conf::CONF_OK) {
+                    throw std::runtime_error("Kafka committer override " + pair.first + ": " + errorString);
+                }
+            }
+        }
+        op->initFromKafkaConfig(std::move(producerConfig));
+    }
     // SP-INTEROP: Committer 使用 operator state（committable list），无需 keyed state 格式转换，Omni 原生格式即为Flink
     // 兼容。
     op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);

@@ -1,14 +1,13 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
- * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * omnistream is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
- *          http://license.coscl.org.cn/MulanPSL2
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
- * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
- * See the Mulan PSL v2 for more details.
- *
- * Modify this part of the code to implement native execution of Flink operators.
  */
 
 #ifndef COPYONWRITESTATEMAP_H
@@ -115,6 +114,12 @@ struct IsEmhashMapPtrType : std::false_type {};
 template <typename UK, typename UV>
 struct IsEmhashMapPtrType<emhash7::HashMap<UK, UV>*> : std::true_type {};
 
+// Rank owns each row-list value and every row remaining in that list.
+template <typename T>
+struct IsRowListMapPtrType : std::false_type {};
+template <>
+struct IsRowListMapPtrType<emhash7::HashMap<RowData*, std::vector<RowData*>*>*> : std::true_type {};
+
 // Helper to check if a type is emhash7::HashMap<Object*, ...>*
 template <typename T>
 struct HasObjectKeyInMap : std::false_type {};
@@ -136,7 +141,18 @@ inline void cleanupInnerMapAndDelete(V mapPtr)
 {
     if (mapPtr == nullptr) return;
     if constexpr (IsEmhashMapPtrType<V>::value) {
-        if constexpr (HasObjectKeyInMap<V>::value || HasObjectValueInMap<V>::value) {
+        if constexpr (IsRowListMapPtrType<V>::value) {
+            for (auto& entry : *mapPtr) {
+                if (entry.second != nullptr) {
+                    for (RowData* row : *entry.second) {
+                        delete row;
+                    }
+                    delete entry.second;
+                }
+            }
+            // The emhash destructor owns the RowData* keys. Do not clear the
+            // map here: that would prevent its destructor from deleting them.
+        } else if constexpr (HasObjectKeyInMap<V>::value || HasObjectValueInMap<V>::value) {
             for (auto& entry : *mapPtr) {
                 if constexpr (HasObjectKeyInMap<V>::value) {
                     Object* key = static_cast<Object*>(entry.first);
@@ -1109,6 +1125,8 @@ private:
             if (savedValue != nullptr) {
                 static_cast<Object*>(savedValue)->putRefCount();
             }
+        } else if constexpr (cowstatemap_detail::IsRowListMapPtrType<ValueT>::value) {
+            cowstatemap_detail::cleanupInnerMapAndDelete(savedValue);
         } else if constexpr (std::is_pointer_v<ValueT>) {
             delete savedValue;
         }
