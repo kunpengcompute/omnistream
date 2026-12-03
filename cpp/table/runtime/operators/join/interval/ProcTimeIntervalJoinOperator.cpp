@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "core/include/common.h"
-#include "table/runtime/operators/join/interval/ProcTimeIntervalJoinCacheSerializer.h"
+#include "table/runtime/operators/join/interval/IntervalJoinCacheSerializer.h"
 
 template <typename K>
 ProcTimeIntervalJoinOperator<K>::ProcTimeIntervalJoinOperator(
@@ -75,14 +75,14 @@ void ProcTimeIntervalJoinOperator<K>::RegisterTimer(int64_t cleanupTime)
 template <typename K>
 TypeSerializer* ProcTimeIntervalJoinOperator<K>::CreateLeftCacheSerializer()
 {
-    return new ProcTimeIntervalJoinCacheSerializer(
+    return new IntervalJoinCacheSerializer(
         static_cast<int32_t>(this->leftTypes_.size()), this->leftStateTypes_);
 }
 
 template <typename K>
 TypeSerializer* ProcTimeIntervalJoinOperator<K>::CreateRightCacheSerializer()
 {
-    return new ProcTimeIntervalJoinCacheSerializer(
+    return new IntervalJoinCacheSerializer(
         static_cast<int32_t>(this->rightTypes_.size()), this->rightStateTypes_);
 }
 

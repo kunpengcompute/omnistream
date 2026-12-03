@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -55,4 +56,7 @@ protected:
 private:
     int32_t leftTimeIdx_ = 0;
     int32_t rightTimeIdx_ = 0;
+    // Logical types used for the Flink-compatible state RowDataSerializer snapshot.
+    std::vector<std::string> leftStateTypes_;
+    std::vector<std::string> rightStateTypes_;
 };

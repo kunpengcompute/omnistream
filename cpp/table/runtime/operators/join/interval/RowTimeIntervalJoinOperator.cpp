@@ -97,6 +97,19 @@ template <typename K>
 RowTimeIntervalJoinOperator<K>::RowTimeIntervalJoinOperator(const nlohmann::json& config, Output* output)
     : IntervalJoinOperatorBase<K>(config, output)
 {
+    // State logical types are derived separately so CHAR keeps its declared length and NOT NULL
+    // is preserved for the serializer snapshot (the ordinary input type strings omit them).
+    this->leftStateTypes_ = config.contains("leftStateTypes")
+                                ? config["leftStateTypes"].get<std::vector<std::string>>()
+                                : config["leftInputTypes"].get<std::vector<std::string>>();
+    this->rightStateTypes_ = config.contains("rightStateTypes")
+                                 ? config["rightStateTypes"].get<std::vector<std::string>>()
+                                 : config["rightInputTypes"].get<std::vector<std::string>>();
+    if (this->leftStateTypes_.size() != this->leftTypes_.size()
+        || this->rightStateTypes_.size() != this->rightTypes_.size()) {
+        THROW_LOGIC_EXCEPTION(
+            "RowTimeIntervalJoin state type count does not match the input type count");
+    }
     this->leftTimeIdx_ = config["leftTimeIndex"].get<int32_t>();
     this->rightTimeIdx_ = config["rightTimeIndex"].get<int32_t>();
     if (this->leftTimeIdx_ < 0 || this->leftTimeIdx_ >= static_cast<int32_t>(this->leftTypes_.size())
@@ -154,13 +167,15 @@ void RowTimeIntervalJoinOperator<K>::RegisterTimer(int64_t cleanupTime)
 template <typename K>
 TypeSerializer* RowTimeIntervalJoinOperator<K>::CreateLeftCacheSerializer()
 {
-    return new IntervalJoinCacheSerializer(static_cast<int32_t>(this->leftTypes_.size()));
+    return new IntervalJoinCacheSerializer(
+        static_cast<int32_t>(this->leftTypes_.size()), this->leftStateTypes_);
 }
 
 template <typename K>
 TypeSerializer* RowTimeIntervalJoinOperator<K>::CreateRightCacheSerializer()
 {
-    return new IntervalJoinCacheSerializer(static_cast<int32_t>(this->rightTypes_.size()));
+    return new IntervalJoinCacheSerializer(
+        static_cast<int32_t>(this->rightTypes_.size()), this->rightStateTypes_);
 }
 
 template <typename K>

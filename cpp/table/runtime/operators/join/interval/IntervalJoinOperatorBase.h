@@ -48,7 +48,8 @@
  *   <li>operator time source (watermark based row time vs processing time clock),</li>
  *   <li>per-row time lookup (row time column vs operator time),</li>
  *   <li>timer registration (event time vs processing time),</li>
- *   <li>cache state serializer (row time vs processing time metadata).</li>
+ *   <li>cache state serializer; both time domains share the Flink-compatible
+ *       {@code List<Tuple2<RowData, Boolean>>} value serializer.</li>
  * </ul>
  *
  * This mirrors Flink's {@code TimeIntervalJoin} abstraction, so the row-time and processing-time
