@@ -11,136 +11,48 @@
 
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
-#include <exception>
 #include <memory>
 #include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
-#include "OmniOperatorJIT/core/src/vector/large_string_container.h"
-#include "OmniOperatorJIT/core/src/vector/unsafe_vector.h"
-#include "core/api/common/state/MapState.h"
-#include "core/api/common/state/MapStateDescriptor.h"
-#include "core/api/common/state/ValueState.h"
-#include "core/api/common/state/ValueStateDescriptor.h"
-#include "core/typeutils/LongSerializer.h"
-#include "runtime/state/VoidNamespace.h"
-#include "runtime/state/VoidNamespaceSerializer.h"
-#include "streaming/api/operators/Triggerable.h"
-#include "streaming/api/operators/TwoInputStreamOperator.h"
-#include "runtime/watermark/WatermarkStatus.h"
-#include "streaming/runtime/streamrecord/StreamRecord.h"
-#include "table/data/RowData.h"
-#include "table/data/RowKind.h"
-#include "table/data/vectorbatch/VectorBatch.h"
-#include "table/runtime/keyselector/KeySelector.h"
-#include "table/runtime/operators/InternalTimerServiceImpl.h"
-#include "table/runtime/operators/TableStreamOperator.h"
-#include "table/runtime/operators/join/interval/IntervalJoinCache.h"
-#include "table/runtime/operators/join/interval/IntervalJoinCacheSerializer.h"
-#include "table/runtime/operators/join/interval/RowTimeIntervalJoinFunction.h"
-#include "table/types/logical/LogicalType.h"
+#include <nlohmann/json.hpp>
 
+#include "table/runtime/operators/join/interval/IntervalJoinOperatorBase.h"
+
+/**
+ * Event-time (row-time) interval join operator.
+ *
+ * <p>The join algorithm lives in {@link IntervalJoinOperatorBase}; this class only supplies the
+ * row-time hooks: the watermark based operator clock, the per-row time column lookup and
+ * event-time cleanup timers.
+ */
 template <typename K>
-class RowTimeIntervalJoinOperator : public TableStreamOperator<K>,
-                                    public Triggerable<K, VoidNamespace>,
-                                    public TwoInputStreamOperator {
+class RowTimeIntervalJoinOperator : public IntervalJoinOperatorBase<K> {
 public:
     RowTimeIntervalJoinOperator(const nlohmann::json& config, Output* output);
 
     ~RowTimeIntervalJoinOperator() override;
 
-    void open() override;
-
-    void close() override;
-
-    void processBatch1(StreamRecord* element) override;
-
-    void processBatch2(StreamRecord* element) override;
-
-    void processElement1(StreamRecord* element) override;
-
-    void processElement2(StreamRecord* element) override;
-
-    void ProcessWatermark1(Watermark* watermark) override;
-
-    void ProcessWatermark2(Watermark* watermark) override;
-
-    void ProcessWatermarkStatus1(WatermarkStatus* watermarkStatus) override;
-
-    void ProcessWatermarkStatus2(WatermarkStatus* watermarkStatus) override;
-
-    void onEventTime(TimerHeapInternalTimer<K, VoidNamespace>* timer) override;
-
-    void onProcessingTime(TimerHeapInternalTimer<K, VoidNamespace>* timer) override;
-
-    void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override;
+    int64_t getMaxOutputDelay() const override;
 
     std::string getTypeName() override;
 
-    std::shared_ptr<omnistream::TaskMetricGroup> GetMectrics() override;
+protected:
+    bool UsesEventTime() const override;
 
-    int64_t getMaxOutputDelay() const;
+    void UpdateOperatorTime() override;
+
+    int64_t GetTimeForLeftRow(RowData* row) const override;
+
+    int64_t GetTimeForRightRow(RowData* row) const override;
+
+    void RegisterTimer(int64_t cleanupTime) override;
+
+    TypeSerializer* CreateLeftCacheSerializer() override;
+
+    TypeSerializer* CreateRightCacheSerializer() override;
 
 private:
-    static std::vector<int32_t> ParseTypes(const nlohmann::json& types);
-
-    void ProcessWatermarkInternal(int32_t index, Watermark* watermark);
-
-    // Mirrors the idle handling of Flink's StatusWatermarkValve + KeyedCoProcessOperatorWithWatermarkDelay:
-    // an idle input no longer holds back the combined watermark, so the other input can advance
-    // timers and emit the (delayed) watermark; when all inputs become idle the combined watermark is
-    // flushed to the max, and the overall idle/active transition is propagated downstream.
-    void ProcessWatermarkStatusInternal(int32_t index, WatermarkStatus* watermarkStatus);
-
-    void UpdateOperatorTime();
-
-    int64_t CalculateExpirationTime(int64_t operatorTime, int64_t relativeSize) const;
-
-    void EmitMatches(std::vector<std::pair<RowData*, RowData*>>& matches, int64_t outputTimestamp);
-
-    void processBatch(omnistream::VectorBatch* batch, bool isLeft);
-
-    void ProcessLeftRow(const std::shared_ptr<RowData>& leftRow, int64_t triggerTimestamp);
-
-    void ProcessRightRow(const std::shared_ptr<RowData>& rightRow, int64_t triggerTimestamp);
-
-    void RegisterCleanUpTimer(int64_t rowTime, bool leftRow);
-
-    void RemoveExpiredRows(
-        MapState<int64_t, std::shared_ptr<IntervalJoinCache>>* cache,
-        ValueState<int64_t>* timerState,
-        bool removeLeft,
-        int64_t outputTimestamp);
-
-    std::vector<int32_t> leftTypes_;
-    std::vector<int32_t> rightTypes_;
-    std::vector<int32_t> leftJoinKey_;
-    std::vector<int32_t> rightJoinKey_;
-    std::string joinType_;
-    bool leftOuter_ = false;
-    bool rightOuter_ = false;
     int32_t leftTimeIdx_ = 0;
     int32_t rightTimeIdx_ = 0;
-    int64_t leftLowerBound_ = 0;
-    int64_t leftUpperBound_ = 0;
-    int64_t leftRelativeSize_ = 0;
-    int64_t rightRelativeSize_ = 0;
-    int64_t minCleanUpInterval_ = 0;
-    int64_t allowedLateness_ = 0;
-    int64_t leftExpirationTime_ = 0;
-    int64_t rightExpirationTime_ = 0;
-    int64_t leftOperatorTime_ = 0;
-    int64_t rightOperatorTime_ = 0;
-    std::unique_ptr<RowTimeIntervalJoinFunction> joinFunction_;
-    InternalTimerServiceImpl<K, VoidNamespace>* internalTimerService_ = nullptr;
-    MapState<int64_t, std::shared_ptr<IntervalJoinCache>>* leftCache_ = nullptr;
-    MapState<int64_t, std::shared_ptr<IntervalJoinCache>>* rightCache_ = nullptr;
-    ValueState<int64_t>* leftTimerState_ = nullptr;
-    ValueState<int64_t>* rightTimerState_ = nullptr;
-    std::unique_ptr<KeySelector<K>> keySelectorLeft_;
-    std::unique_ptr<KeySelector<K>> keySelectorRight_;
 };

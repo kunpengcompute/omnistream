@@ -91,6 +91,10 @@ private:
         omnistream::OperatorPOD& opConfig,
         WatermarkGaugeExposingOutput* chainOutput,
         std::shared_ptr<omnistream::OmniStreamTask> task);
+    static StreamOperator* CreateProcTimeIntervalJoinOp(
+        omnistream::OperatorPOD& opConfig,
+        WatermarkGaugeExposingOutput* chainOutput,
+        std::shared_ptr<omnistream::OmniStreamTask> task);
     static StreamOperator* CreateWindowTableFunctionOp(
         omnistream::OperatorPOD& opConfig,
         WatermarkGaugeExposingOutput* chainOutput,
