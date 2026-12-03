@@ -71,7 +71,7 @@ public:
         std::vector<RowData*> collectedKeys, std::vector<RowData*> collectedValues, std::vector<RowKind> rowKinds);
     void collectOutputBatch(TimestampedCollector out, omnistream::VectorBatch* outputBatch);
 
-    void InitAggFunctions(int& accStartingIndex, int& aggValueIndex);
+    bool InitAggFunctions(int& accStartingIndex, int& aggValueIndex);
 
     bool FirstRowAccumulate(std::vector<RowInfo>& groupInfo, RowData*& accumulators);
     void ClearEnv(

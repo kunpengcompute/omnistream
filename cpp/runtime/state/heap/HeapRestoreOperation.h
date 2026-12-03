@@ -487,6 +487,12 @@ private:
                     reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<std::string, int>*>*>(
                         stateTablePtr);
                 table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
+            } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::EXTERNAL_BIGINT_BK) {
+                auto* map = deserializeEmhashMap<std::u32string, int64_t>(mapKeySer, mapValSer, valInput);
+                auto* table = reinterpret_cast<
+                    CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<std::u32string, int64_t>*>*>(
+                    stateTablePtr);
+                table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
             } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::VARCHAR_BK) {
                 // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string>.
                 auto* map = deserializeEmhashMap<std::string, std::string>(mapKeySer, mapValSer, valInput);

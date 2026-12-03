@@ -504,6 +504,31 @@ void HeapRestoreKVState<K>::writeMapEntry(const std::vector<int8_t>& keyBytes, B
         } else {
             (*kvMap)[std::move(uk)] = uv;
         }
+    } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::EXTERNAL_BIGINT_BK) {
+        using UK = std::u32string;
+        using UV = int64_t;
+        auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<UK, UV>*>*>(
+            stateInfo_.mainTablePtr);
+
+        std::unique_ptr<UK> ukPtr(static_cast<UK*>(mapKeySer->deserialize(keyInput)));
+        UK uk = std::move(*ukPtr);
+        if (isMapValNull) {
+            ERROR_RELEASE(
+                "HeapRestoreKVState: unexpected null MAP value for non-pointer type '" << stateInfo_.stateName << "'");
+            throw std::runtime_error(
+                "HeapRestoreKVState: unexpected null MAP value for non-pointer type '" + stateInfo_.stateName + "'");
+        }
+        std::unique_ptr<UV> uvPtr(static_cast<UV*>(mapValSer->deserialize(valInput)));
+        UV uv = *uvPtr;
+
+        auto* kvMap = table->get(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs));
+        if (kvMap == nullptr) {
+            kvMap = new emhash7::HashMap<UK, UV>();
+            (*kvMap)[std::move(uk)] = uv;
+            table->put(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs), kvMap);
+        } else {
+            (*kvMap)[std::move(uk)] = uv;
+        }
     } else if (
         (mapKeyId == BackendDataType::OBJECT_BK || mapKeyId == BackendDataType::POJO_BK) &&
         (mapValId == BackendDataType::OBJECT_BK || mapValId == BackendDataType::POJO_BK)) {

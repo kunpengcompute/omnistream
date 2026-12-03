@@ -23,20 +23,14 @@ void CountFunction::open(StateDataViewStore* store)
 
 void CountFunction::accumulate(RowData* accInput)
 {
-    if (isCountStar) {
-        if (!valueIsNull) {
-            aggCount++;
-        }
-        return;
-    }
     bool shouldDoAccumulate = true;
-    if (hasFilter) {
+    if (!isCountStar && hasFilter) {
         bool isFilterNull = accInput->isNullAt(filterIndex);
         shouldDoAccumulate = !isFilterNull && *(accInput->getBool(filterIndex));
     }
     if (shouldDoAccumulate) {
-        if (aggIdx == -1 && valueIndex == -1) {
-            aggCount++;
+        if (isCountStar || aggIdx == -1) {
+            aggCount = valueIsNull ? 1L : aggCount + 1;
             valueIsNull = false;
         } else {
             bool isFieldNull = accInput->isNullAt(aggIdx);
@@ -100,6 +94,9 @@ void CountFunction::accumulate(omnistream::VectorBatch* input, const std::vector
 
 void CountFunction::retract(RowData* retractInput)
 {
+    if (!isCountStar && hasFilter && (retractInput->isNullAt(filterIndex) || !*retractInput->getBool(filterIndex))) {
+        return;
+    }
     if (isCountStar) {
         aggCount = !valueIsNull ? aggCount - 1 : aggCount;
         return;
@@ -118,12 +115,18 @@ void CountFunction::retract(RowData* retractInput)
 
 void CountFunction::retract(omnistream::VectorBatch* input, const std::vector<int>& indices)
 {
+    auto* filterData = hasFilter && !isCountStar
+                           ? reinterpret_cast<omniruntime::vec::Vector<bool>*>(input->Get(filterIndex))
+                           : nullptr;
     // COUNT(*) has no input column: aggIdx is -1 and must not be used to index the batch.
     omniruntime::vec::BaseVector* columnData = nullptr;
     if (!isCountStar && aggIdx >= 0) {
         columnData = input->Get(aggIdx);
     }
     for (int rowIndex : indices) {
+        if (filterData && (filterData->IsNull(rowIndex) || !filterData->GetValue(rowIndex))) {
+            continue;
+        }
         if (isCountStar || aggIdx == -1) {
             aggCount = aggCount != -1 ? aggCount - 1 : aggCount;
             valueIsNull = false;
@@ -144,9 +147,9 @@ void CountFunction::merge(RowData* otherAcc)
 
 void CountFunction::setAccumulators(RowData* acc)
 {
-    valueIsNull = acc->isNullAt(accIndex); // true
-    aggCount = valueIsNull ? -1L : *acc->getLong(accIndex);
-    LOG("Set Acc. Count:  " << aggCount << " countIsNull: " << valueIndex);
+    aggCount = acc->isNullAt(accIndex) ? 0L : *acc->getLong(accIndex);
+    valueIsNull = false;
+    LOG("Set Acc. Count:  " << aggCount);
 }
 
 void CountFunction::resetAccumulators()

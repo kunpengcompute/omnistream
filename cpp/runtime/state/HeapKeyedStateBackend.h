@@ -136,6 +136,11 @@ public:
                         reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<std::string, int>*>*>(
                             stateTablePtr);
                     delete stateTable;
+                } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::EXTERNAL_BIGINT_BK) {
+                    auto stateTable = reinterpret_cast<
+                        CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<std::u32string, int64_t>*>*>(
+                        stateTablePtr);
+                    delete stateTable;
                 } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::VARCHAR_BK) {
                     // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string>.
                     auto stateTable = reinterpret_cast<
@@ -186,8 +191,7 @@ public:
                         CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<RowData*, RowDataIntPair*>*>*>(
                         stateTablePtr);
                     delete stateTable;
-                } else if (
-                    keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
+                } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
                     auto stateTable = reinterpret_cast<CopyOnWriteStateTable<
                         K,
                         VoidNamespace,
@@ -541,6 +545,9 @@ uintptr_t HeapKeyedStateBackend<K>::createOrUpdateInternalState(
         } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::INT_BK) {
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::string, int32_t>(
                 namespaceSerializer, stateDesc);
+        } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::EXTERNAL_BIGINT_BK) {
+            return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::u32string, int64_t>(
+                namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::VARCHAR_BK) {
             // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string> (key -> value JSON text).
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::string, std::string>(
@@ -579,8 +586,9 @@ uintptr_t HeapKeyedStateBackend<K>::createOrUpdateInternalState(
             return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, RowDataIntPair*>(
                 namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
-            return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, int64_t, std::shared_ptr<IntervalJoinCache>>(
-                namespaceSerializer, stateDesc);
+            return (uintptr_t)
+                createOrUpdateInternalMapState<VoidNamespace, int64_t, std::shared_ptr<IntervalJoinCache>>(
+                    namespaceSerializer, stateDesc);
         } else if (keyId == BackendDataType::XXHASH128_BK && valueId == BackendDataType::TUPLE_INT32_INT64) {
             return (uintptr_t)
                 createOrUpdateInternalMapState<VoidNamespace, XXH128_hash_t, std::tuple<int32_t, int64_t>>(

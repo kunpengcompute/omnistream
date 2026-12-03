@@ -9,6 +9,7 @@
 #include "runtime/taskmanager/OmniRuntimeEnvironment.h"
 #include "runtime/state/TaskStateManager.h"
 #include "core/api/common/TaskInfoImpl.h"
+#include <tuple>
 #include <vector>
 #include <test/util/test_util.h>
 #include "test/core/operators/OutputTest.h"
@@ -53,7 +54,9 @@ TEST(KeyedProcessOperatorTest, Constructor)
     KeyedProcessOperator<RowData*, RowData*, RowData*> keyedProcessOperator(groupAgg, new OutputTest(), config);
 }
 
-TEST(KeyedProcessOperatorTest, Open)
+class GroupAggCountStarTest : public testing::TestWithParam<std::tuple<bool, bool>> {};
+
+TEST_P(GroupAggCountStarTest, InsertsAndRetractsLastRow)
 {
     std::string desc =
         R"delim({"originDescription":null,"inputTypes":["BIGINT","BIGINT"],"outputTypes":["BIGINT","BIGINT"],"grouping":[0],"distinctInfos":[],
@@ -66,8 +69,29 @@ TEST(KeyedProcessOperatorTest, Open)
 	}
 })delim";
     json config = json::parse(desc);
-    GroupAggFunction* groupAgg = new GroupAggFunction(1L, config);
-    KeyedProcessOperator<RowData*, RowData*, RowData*> keyedProcessOperator(groupAgg, new OutputTest(), config);
+    const bool countStarInserted = std::get<0>(GetParam());
+    const bool includeMetadata = std::get<1>(GetParam());
+    auto& aggInfo = config["aggInfoList"];
+    if (!countStarInserted) {
+        const json countCall = {
+            {"name", "COUNT()"},
+            {"aggregationFunction", "Count1AggFunction"},
+            {"argIndexes", json::array()},
+            {"consumeRetraction", "true"},
+            {"filterArg", -1}};
+        auto& calls = aggInfo["aggregateCalls"];
+        calls.insert(calls.begin(), countCall);
+        aggInfo["aggValueTypes"].push_back("BIGINT");
+        config["outputTypes"].push_back("BIGINT");
+        aggInfo["indexOfCountStar"] = 0;
+    }
+    if (includeMetadata) {
+        aggInfo["countStarInserted"] = countStarInserted;
+    }
+
+    auto* groupAgg = new GroupAggFunction(1L, config);
+    auto* output = new OutputTest();
+    KeyedProcessOperator<RowData*, RowData*, RowData*> keyedProcessOperator(groupAgg, output, config);
     keyedProcessOperator.setup();
     auto env2 = new omnistream::RuntimeEnvironmentV2();
     auto taskInfo = new TaskInformationPOD();
@@ -89,7 +113,31 @@ TEST(KeyedProcessOperatorTest, Open)
     ASSERT_NO_THROW(keyedProcessOperator.initializeState(initializer, ser));
 
     ASSERT_NO_THROW(keyedProcessOperator.open());
+
+    auto* key = BinaryRowData::createBinaryRowDataWithMem(2);
+    key->setLong(0, 1);
+    key->setLong(1, 1);
+    keyedProcessOperator.setCurrentKey(key);
+    auto* row = BinaryRowData::createBinaryRowDataWithMem(2);
+    row->setLong(0, 1);
+    row->setLong(1, 8);
+    row->setRowKind(RowKind::INSERT);
+    StreamRecord insert(row);
+    ASSERT_NO_THROW(keyedProcessOperator.processElement(&insert));
+    ASSERT_EQ(1U, output->getAll().size());
+    auto* insertResult = output->getAll().back();
+    EXPECT_EQ(2 + (countStarInserted ? 1 : 2), insertResult->getArity());
+    EXPECT_EQ(RowKind::INSERT, insertResult->getRowKind());
+
+    row->setRowKind(RowKind::DELETE);
+    StreamRecord retract(row);
+    ASSERT_NO_THROW(keyedProcessOperator.processElement(&retract));
+    ASSERT_EQ(2U, output->getAll().size());
+    EXPECT_EQ(RowKind::DELETE, output->getAll().back()->getRowKind());
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    PlannerAndLegacyJson, GroupAggCountStarTest, testing::Combine(testing::Bool(), testing::Bool()));
 
 TEST(KeyedProcessOperatorTest, ProcessElementWithMockedUserFunction)
 {
