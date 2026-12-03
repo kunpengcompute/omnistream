@@ -128,14 +128,24 @@ TEST(CsvSinkSpecTest, RejectsNestedAndUnadmittedTypes)
         spec["nonPartitionIndexes"] = json::array({0});
         expectThrowsContaining(spec, "unknown logicalType");
     }
-    // DATE / TIME are recognized by the enum but not admitted by the native
-    // encoder: they must be rejected, not encoded.
-    for (const char* type : {"DATE", "TIME"}) {
-        json spec = baseSpec();
-        spec["fields"] = json::array({column("f", type)});
-        spec["nonPartitionIndexes"] = json::array({0});
-        expectThrowsContaining(spec, "not yet supported");
-    }
+}
+
+TEST(CsvSinkSpecTest, AcceptsDateTimeAndBinary)
+{
+    json spec = baseSpec();
+    spec["fields"] = json::array({
+        column("d", "DATE"), column("t", "TIME", 0),
+        column("b", "BINARY"), column("vb", "VARBINARY"),
+    });
+    spec["nonPartitionIndexes"] = json::array({0, 1, 2, 3});
+    const auto parsed = CsvSinkSpec::fromJson(spec);
+    ASSERT_EQ(parsed.fields.size(), 4u);
+    EXPECT_EQ(parsed.fields[0].logicalType, CsvLogicalType::DATE);
+    EXPECT_EQ(parsed.fields[1].logicalType, CsvLogicalType::TIME);
+    EXPECT_EQ(parsed.fields[2].logicalType, CsvLogicalType::BINARY);
+    EXPECT_EQ(parsed.fields[3].logicalType, CsvLogicalType::BINARY);
+    spec["fields"][1]["precision"] = 1;
+    expectThrowsContaining(spec, "TIME precision must be 0");
 }
 
 TEST(CsvSinkSpecTest, RejectsTimestampAndLtzPrecisionAboveThree)

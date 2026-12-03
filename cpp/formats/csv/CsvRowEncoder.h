@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "table/data/vectorbatch/VectorBatch.h"
 #include "OmniOperatorJIT/core/src/type/decimal128.h"
@@ -76,6 +77,7 @@ public:
     }
 
 private:
+    static constexpr int64_t MILLIS_PER_DAY = 86400000;
     CsvSinkSpec spec_;
 
     static std::string readStringView(omniruntime::vec::BaseVector* vec, int32_t row)
@@ -142,6 +144,37 @@ private:
                         "CsvRowEncoder VARCHAR expects OMNI_CHAR/VARCHAR, got " << static_cast<int>(phys));
                 }
                 appendQuotedField(out, readStringView(vec, row), spec_.options);
+                return;
+            }
+            case CsvLogicalType::BINARY: {
+                if (phys != DataTypeId::OMNI_VARBINARY && phys != DataTypeId::OMNI_VARCHAR) {
+                    THROW_RUNTIME_ERROR("CsvRowEncoder BINARY expects a byte vector, got " << static_cast<int>(phys));
+                }
+                const auto bytes = readStringView(vec, row);
+                appendQuotedField(out, Base64_encode(std::vector<uint8_t>(bytes.begin(), bytes.end())), spec_.options);
+                return;
+            }
+            case CsvLogicalType::DATE: {
+                if (phys != DataTypeId::OMNI_DATE32 && phys != DataTypeId::OMNI_INT) {
+                    THROW_RUNTIME_ERROR("CsvRowEncoder DATE expects OMNI_DATE32/INT, got " << static_cast<int>(phys));
+                }
+                const auto days = reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(vec)->GetValue(row);
+                auto value = formatTimestamp(static_cast<int64_t>(days) * MILLIS_PER_DAY, 0);
+                value.resize(value.find(' '));
+                appendQuotedField(out, value, spec_.options);
+                return;
+            }
+            case CsvLogicalType::TIME: {
+                if (phys != DataTypeId::OMNI_LONG && phys != DataTypeId::OMNI_TIME_WITHOUT_TIME_ZONE) {
+                    THROW_RUNTIME_ERROR("CsvRowEncoder TIME expects a millisecond vector, got " << static_cast<int>(phys));
+                }
+                const auto millis = reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(vec)->GetValue(row);
+                if (millis < 0 || millis >= MILLIS_PER_DAY) {
+                    THROW_RUNTIME_ERROR("CsvRowEncoder TIME millis out of range: " << millis);
+                }
+                // Flink's ISO_LOCAL_TIME formatter retains any milliseconds present in the row.
+                const auto value = formatTimestamp(millis, 3);
+                appendQuotedField(out, value.substr(value.find(' ') + 1), spec_.options);
                 return;
             }
             case CsvLogicalType::TIMESTAMP: {
