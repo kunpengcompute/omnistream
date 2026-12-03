@@ -36,6 +36,25 @@ namespace omnistream {
  *
  * The source is stateless (like Flink's ValuesInputFormat source) and runs with parallelism 1.
  * It is marked as Flink-savepoint compatible (no managed state).
+ *
+ * Type-parity notes (verified against Flink 1.16.3; keep in sync if logic changes):
+ * - TIME(0): Flink RowData stores millis as int32, Omni stores int64 in the native
+ *   vector. BinaryRowData uses fixed 8-byte slots for every field (both Flink and
+ *   Omni), and TIME values are non-negative and < 2^31, so writing the int64 leaves
+ *   the high 4 bytes zero and yields exactly the same 8 bytes Flink produces with
+ *   setInt. No boundary conversion is required; do not "fix" this without auditing
+ *   BinaryRowData / serialization / hash / restore paths.
+ * - CHAR(n): Flink does NOT blank-pad CHAR literals (RexLiteralUtil.toFlinkInternalValue
+ *   -> BinaryStringData.fromString(value); GenerateUtils.generateLiteral stores the
+ *   raw value). Omni stores the value as-is, so do not add padding here.
+ * - TIMESTAMP_LTZ: Flink interprets the literal with ZoneOffset.UTC
+ *   (RexLiteralUtil: toLocalDateTime(...).atOffset(ZoneOffset.UTC).toInstant()).
+ *   Omni appends 'Z' and parses as UTC, which is session-time-zone independent.
+ *
+ * Savepoint contract: this source must stay stateless. emitted_/isRunning_ are
+ * runtime-only and MUST NOT be persisted; on restore a fresh instance replays all
+ * tuples from the beginning (same as Flink). Do not make this class a
+ * CheckpointedFunction and do not add offset/cursor state.
  */
 class ValuesSourceFunction : public SourceFunction<omnistream::VectorBatch>, public AbstractRichFunction {
 public:
@@ -73,8 +92,8 @@ private:
     std::vector<omniruntime::type::DataTypeId> fieldTypes_;
     std::vector<int32_t> precisions_;
     std::vector<int32_t> scales_;
-    std::atomic<bool> isRunning_;
-    bool emitted_;
+    std::atomic<bool> isRunning_; // runtime-only, never serialized
+    bool emitted_;                // runtime-only, never serialized (restore replays from start)
 };
 
 } // namespace omnistream

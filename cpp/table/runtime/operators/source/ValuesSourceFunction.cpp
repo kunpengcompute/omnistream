@@ -406,6 +406,7 @@ omnistream::VectorBatch* ValuesSourceFunction::convert(
                     break;
                 }
                 case DataTypeId::OMNI_TIME_WITHOUT_TIME_ZONE: {
+                    // int64 storage is byte-equivalent to Flink's int32 TIME; see class-level note.
                     vectorBatch->SetValueAt(
                         static_cast<int>(colIndex), static_cast<int>(rowIndex), TimestampData::stringToMillisOfDay(value));
                     break;
@@ -417,6 +418,7 @@ omnistream::VectorBatch* ValuesSourceFunction::convert(
                     break;
                 }
                 case DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE: {
+                    // The literal is interpreted as UTC, matching Flink (ZoneOffset.UTC).
                     vectorBatch->SetValueAt(
                         static_cast<int>(colIndex),
                         static_cast<int>(rowIndex),
@@ -425,6 +427,7 @@ omnistream::VectorBatch* ValuesSourceFunction::convert(
                 }
                 case DataTypeId::OMNI_CHAR:
                 case DataTypeId::OMNI_VARCHAR: {
+                    // No blank padding for CHAR; this matches Flink CHAR literal semantics.
                     auto stringVec = reinterpret_cast<
                         omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
                         vectorBatch->Get(static_cast<int>(colIndex)));

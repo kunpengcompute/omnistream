@@ -370,6 +370,11 @@ private:
             throw std::runtime_error("Compatible savepoint is not supported for this operator: " + adaptorInfo.reason);
         }
         if (adaptorInfo.type == FlinkSavepointAdaptorType::OmniIsCompatible) {
+            // OmniIsCompatible is valid only for operators whose Omni format already equals the
+            // Flink format. For stateless sources such as VALUES, the keyed backend has no
+            // registered state (prepareCanonicalSavepoint -> SnapshotResult::Empty) and the
+            // operator state backend has no registered states (snapshot -> nullptr), so the
+            // savepoint contains no entry for this operator.
             return prepareCanonicalSavepoint(keyedStateBackend)
                 ->snapshot(checkpointId, timestamp, checkpointStreamFactory, checkpointOptions, bridge, keySerializer);
         }
