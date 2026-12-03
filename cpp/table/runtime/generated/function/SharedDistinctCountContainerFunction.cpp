@@ -13,22 +13,14 @@
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include "core/typeutils/ExternalSerializer.h"
-#include "core/typeutils/LongSerializer.h"
+#include "JsonAggUtil.h"
+#include "core/include/common.h"
+#include "core/typeutils/StringSerializer.h"
 #include "runtime/dataview/PerKeyStateDataViewStore.h"
 
 using namespace omniruntime::type;
-
-namespace {
-TypeSerializer* createOwnedSharedDistinctSerializer(DataTypeId typeId)
-{
-    switch (typeId) {
-        case DataTypeId::OMNI_INT:
-        case DataTypeId::OMNI_LONG: return new LongSerializer();
-        default: throw std::runtime_error("Shared DISTINCT only supports INT/LONG key types.");
-    }
-}
-} // namespace
 
 SharedDistinctCountContainerFunction::SharedDistinctCountContainerFunction(std::string stateName)
     : stateName_(std::move(stateName))
@@ -60,7 +52,9 @@ void SharedDistinctCountContainerFunction::getOrCreateGroup(DistinctEntry* entry
         group.aggIdx = aggIdx;
         group.typeId = entry->typeId;
         group.stateName = stateName_ + "_" + std::to_string(groups_.size());
-        // group.groupEntries.push_back(entry);
+        if (entry->typeId == DataTypeId::OMNI_VARCHAR) {
+            group.state.emplace<DistinctKeyState<std::u32string>>();
+        }
         groups_.push_back(std::move(group));
         groups_.back().groupEntries.push_back(entry);
         distinctGroupMap.emplace(aggIdx, groups_.size() - 1);
@@ -86,8 +80,9 @@ void SharedDistinctCountContainerFunction::finalizeEntries()
         if (entryIndexToAggFuncIndex.find(entry->aggFuncIndex) != entryIndexToAggFuncIndex.end()) {
             throw std::runtime_error("Duplicated aggFuncIndex in shared DISTINCT container.");
         }
-        if (entry->typeId != DataTypeId::OMNI_INT && entry->typeId != DataTypeId::OMNI_LONG) {
-            throw std::runtime_error("Shared DISTINCT only supports INT/LONG key types.");
+        if (entry->typeId != DataTypeId::OMNI_INT && entry->typeId != DataTypeId::OMNI_LONG &&
+            entry->typeId != DataTypeId::OMNI_VARCHAR) {
+            throw std::runtime_error("Shared DISTINCT only supports INT, LONG and VARCHAR key types.");
         }
         getOrCreateGroup(entry);
         entryIndexToAggFuncIndex.emplace(entry->aggFuncIndex, i);
@@ -99,7 +94,7 @@ void SharedDistinctCountContainerFunction::finalizeEntries()
                 "SharedDistinctCountContainerFunction supports at most 64 DISTINCT entries per key column.");
         }
 
-        group.pendingDistinctUpdates.reserve(500);
+        std::visit([](auto& state) { state.pendingUpdates.reserve(500); }, group.state);
         for (int bitOffset = 0; bitOffset < group.groupEntries.size(); ++bitOffset) {
             group.groupEntries[bitOffset]->bitOffset = static_cast<std::uint8_t>(bitOffset);
         }
@@ -154,12 +149,20 @@ void SharedDistinctCountContainerFunction::open(StateDataViewStore* store)
     auto* perKeyViewStore = reinterpret_cast<PerKeyStateDataViewStore<RowData*>*>(store_);
 
     for (auto& group : groups_) {
-        group.distinctMapView = reinterpret_cast<KeyedStateMapViewWithKeysNullable<VoidNamespace, long, long>*>(
-            perKeyViewStore->getStateMapView<VoidNamespace, long, long>(
-                group.stateName,
-                true,
-                ExternalSerializer::of(BasicLogicalType::BIGINT),
-                ExternalSerializer::of(BasicLogicalType::BIGINT)));
+        if (group.typeId == DataTypeId::OMNI_VARCHAR) {
+            std::get<DistinctKeyState<std::u32string>>(group.state)
+                .mapView = static_cast<KeyedStateMapViewWithKeysNullable<VoidNamespace, std::u32string, long>*>(
+                perKeyViewStore->getStateMapView<VoidNamespace, std::u32string, long>(
+                    group.stateName, true, new StringSerializer(), ExternalSerializer::of(BasicLogicalType::BIGINT)));
+        } else {
+            std::get<DistinctKeyState<long>>(group.state).mapView =
+                static_cast<KeyedStateMapViewWithKeysNullable<VoidNamespace, long, long>*>(
+                    perKeyViewStore->getStateMapView<VoidNamespace, long, long>(
+                        group.stateName,
+                        true,
+                        ExternalSerializer::of(BasicLogicalType::BIGINT),
+                        ExternalSerializer::of(BasicLogicalType::BIGINT)));
+        }
     }
 }
 
@@ -200,52 +203,51 @@ void SharedDistinctCountContainerFunction::applyMaskDelta(std::size_t groupIndex
     }
 }
 
-long SharedDistinctCountContainerFunction::getRowFieldValue(
-    RowData* row, int aggIdx, DataTypeId typeId, bool& isNull) const
+template <typename Key>
+void SharedDistinctCountContainerFunction::addDistinctValue(
+    DistinctKeyState<Key>& state,
+    std::size_t groupIndex,
+    const Key& key,
+    std::uint64_t candidateMask,
+    RowData* batchGroupKey)
 {
-    isNull = row->isNullAt(aggIdx);
-    if (isNull) {
-        return 0L;
+    const std::optional<Key> stateKey{key};
+    const auto oldMask = static_cast<std::uint64_t>(state.mapView->get(stateKey).value_or(0L));
+    const auto deltaMask = candidateMask & ~oldMask;
+    if (deltaMask == 0) {
+        return;
     }
 
-    switch (typeId) {
-        case DataTypeId::OMNI_INT: return static_cast<long>(*row->getInt(aggIdx));
-        case DataTypeId::OMNI_LONG: return *row->getLong(aggIdx);
-        default: throw std::runtime_error("Unsupported shared DISTINCT key type.");
+    const auto newMask = static_cast<long>(oldMask | candidateMask);
+    if (batchGroupKey != nullptr) {
+        state.pendingUpdates[batchGroupKey].emplace_back(key, newMask);
+    } else {
+        state.mapView->put(stateKey, newMask);
     }
+    applyMaskDelta(groupIndex, deltaMask);
 }
 
 void SharedDistinctCountContainerFunction::accumulate(RowData* accInput)
 {
     for (std::size_t groupIndex = 0; groupIndex < groups_.size(); ++groupIndex) {
         auto& group = groups_[groupIndex];
-        if (group.distinctMapView == nullptr) {
+        if (accInput->isNullAt(group.aggIdx)) {
             continue;
         }
-
-        const std::uint64_t candidateMask = collectCandidateMask(accInput, group);
-        if (candidateMask == 0ULL) {
+        const auto candidateMask = collectCandidateMask(accInput, group);
+        if (candidateMask == 0) {
             continue;
         }
-
-        bool isNull = false;
-        const long fieldValue = getRowFieldValue(accInput, group.aggIdx, group.typeId, isNull);
-        if (isNull) {
-            continue;
+        if (group.typeId == DataTypeId::OMNI_VARCHAR) {
+            auto& state = std::get<DistinctKeyState<std::u32string>>(group.state);
+            addDistinctValue(
+                state, groupIndex, to_u32string(accInput->getStringView(group.aggIdx)), candidateMask, nullptr);
+        } else {
+            auto& state = std::get<DistinctKeyState<long>>(group.state);
+            const long key = group.typeId == DataTypeId::OMNI_INT ? static_cast<long>(*accInput->getInt(group.aggIdx))
+                                                                  : *accInput->getLong(group.aggIdx);
+            addDistinctValue(state, groupIndex, key, candidateMask, nullptr);
         }
-
-        const auto existingValue = group.distinctMapView->get(std::optional<long>{fieldValue});
-        const std::uint64_t existingMask =
-            existingValue.has_value() ? static_cast<std::uint64_t>(*existingValue) : 0ULL;
-        const std::uint64_t newMask = existingMask | candidateMask;
-        const std::uint64_t deltaMask = newMask ^ existingMask;
-        if (deltaMask == 0ULL) {
-            continue;
-        }
-
-        applyMaskDelta(groupIndex, deltaMask);
-
-        group.distinctMapView->put(std::optional<long>{fieldValue}, static_cast<long>(newMask));
     }
 }
 
@@ -257,22 +259,7 @@ void SharedDistinctCountContainerFunction::accumulate(omnistream::VectorBatch* i
 
     for (std::size_t groupIndex = 0; groupIndex < groups_.size(); ++groupIndex) {
         auto& group = groups_[groupIndex];
-        if (group.distinctMapView == nullptr) {
-            continue;
-        }
-
         auto* columnData = input->Get(group.aggIdx);
-        auto* intColumn =
-            (group.typeId == DataTypeId::OMNI_INT) ? dynamic_cast<omniruntime::vec::Vector<int>*>(columnData) : nullptr;
-        auto* longColumn = (group.typeId == DataTypeId::OMNI_LONG)
-                               ? dynamic_cast<omniruntime::vec::Vector<long>*>(columnData)
-                               : nullptr;
-
-        if ((group.typeId == DataTypeId::OMNI_INT && intColumn == nullptr) ||
-            (group.typeId == DataTypeId::OMNI_LONG && longColumn == nullptr)) {
-            throw std::runtime_error("Input column type mismatch for shared DISTINCT.");
-        }
-
         std::vector<omniruntime::vec::Vector<bool>*> filterColumns;
         filterColumns.reserve(group.groupEntries.size());
         for (const auto& entry : group.groupEntries) {
@@ -284,14 +271,7 @@ void SharedDistinctCountContainerFunction::accumulate(omnistream::VectorBatch* i
             }
         }
 
-        std::unordered_map<long, std::uint64_t> batchRequestMasks;
-        batchRequestMasks.reserve(indices.size());
-
-        for (int rowIndex : indices) {
-            if (columnData->IsNull(rowIndex)) {
-                continue;
-            }
-
+        const auto getCandidateMask = [&](int rowIndex) {
             std::uint64_t candidateMask = 0ULL;
             for (std::size_t i = 0; i < group.groupEntries.size(); ++i) {
                 const auto& entry = group.groupEntries[i];
@@ -305,38 +285,53 @@ void SharedDistinctCountContainerFunction::accumulate(omnistream::VectorBatch* i
                     candidateMask |= (1ULL << entry->bitOffset);
                 }
             }
-            if (candidateMask == 0ULL) {
-                continue;
+            return candidateMask;
+        };
+
+        const auto processBatch = [&](auto& state, const auto& readKey) {
+            using Key = decltype(readKey(0));
+            std::unordered_map<Key, std::uint64_t> batchRequestMasks;
+            batchRequestMasks.reserve(indices.size());
+            for (int rowIndex : indices) {
+                if (columnData->IsNull(rowIndex)) {
+                    continue;
+                }
+                const auto candidateMask = getCandidateMask(rowIndex);
+                if (candidateMask != 0) {
+                    batchRequestMasks[readKey(rowIndex)] |= candidateMask;
+                }
             }
 
-            long fieldValue = 0L;
-            if (group.typeId == DataTypeId::OMNI_INT) {
-                fieldValue = static_cast<long>(intColumn->GetValue(rowIndex));
-            } else {
-                fieldValue = longColumn->GetValue(rowIndex);
+            RowData* batchGroupKey = backend == 2 ? currentGroupKey_ : nullptr;
+            for (const auto& [key, candidateMask] : batchRequestMasks) {
+                addDistinctValue(state, groupIndex, key, candidateMask, batchGroupKey);
             }
-            batchRequestMasks[fieldValue] |= candidateMask;
-        }
+        };
 
-        for (const auto& pair : batchRequestMasks) {
-            const long fieldValue = pair.first;
-            const std::uint64_t candidateMask = pair.second;
-
-            const auto existingValue = group.distinctMapView->get(std::optional<long>{fieldValue});
-            const std::uint64_t existingMask =
-                existingValue.has_value() ? static_cast<std::uint64_t>(*existingValue) : 0ULL;
-            const std::uint64_t newMask = existingMask | candidateMask;
-            const std::uint64_t deltaMask = newMask & (~existingMask);
-            if (deltaMask == 0ULL) {
-                continue;
+        if (group.typeId == DataTypeId::OMNI_VARCHAR) {
+            if (columnData->GetEncoding() != omniruntime::vec::OMNI_FLAT &&
+                columnData->GetEncoding() != omniruntime::vec::OMNI_DICTIONARY) {
+                throw std::runtime_error("Unsupported VARCHAR encoding for shared DISTINCT.");
             }
-
-            applyMaskDelta(groupIndex, deltaMask);
-            if (backend == 2 && currentGroupKey_ != nullptr) {
-                group.pendingDistinctUpdates[currentGroupKey_].emplace_back(fieldValue, static_cast<long>(newMask));
-            } else {
-                group.distinctMapView->put(std::optional<long>{fieldValue}, static_cast<long>(newMask));
+            processBatch(std::get<DistinctKeyState<std::u32string>>(group.state), [columnData](int rowIndex) {
+                return to_u32string(omnistream::jsonagg::ReadStringFromColumn(columnData, rowIndex));
+            });
+        } else if (group.typeId == DataTypeId::OMNI_INT) {
+            auto* column = dynamic_cast<omniruntime::vec::Vector<int>*>(columnData);
+            if (column == nullptr) {
+                throw std::runtime_error("Input column type mismatch for shared DISTINCT.");
             }
+            processBatch(std::get<DistinctKeyState<long>>(group.state), [column](int rowIndex) {
+                return static_cast<long>(column->GetValue(rowIndex));
+            });
+        } else {
+            auto* column = dynamic_cast<omniruntime::vec::Vector<long>*>(columnData);
+            if (column == nullptr) {
+                throw std::runtime_error("Input column type mismatch for shared DISTINCT.");
+            }
+            processBatch(std::get<DistinctKeyState<long>>(group.state), [column](int rowIndex) {
+                return column->GetValue(rowIndex);
+            });
         }
     }
 }
@@ -352,8 +347,8 @@ void SharedDistinctCountContainerFunction::setAccumulators(RowData* acc)
         if (entry->accIndex < 0) {
             continue;
         }
-        entry->valueIsNull = acc->isNullAt(entry->accIndex);
-        entry->aggCount = entry->valueIsNull ? -1L : *acc->getLong(entry->accIndex);
+        entry->aggCount = acc->isNullAt(entry->accIndex) ? 0L : *acc->getLong(entry->accIndex);
+        entry->valueIsNull = false;
     }
 }
 
@@ -365,22 +360,27 @@ void SharedDistinctCountContainerFunction::resetAccumulators()
     }
 
     for (auto& group : groups_) {
-        group.pendingDistinctUpdates.clear();
-        if (group.distinctMapView == nullptr) {
-            continue;
-        }
-        auto* entries = group.distinctMapView->entries();
-        if (entries == nullptr) {
-            continue;
-        }
-        std::vector<long> keysToRemove;
-        keysToRemove.reserve(entries->size());
-        for (const auto& entry : *entries) {
-            keysToRemove.push_back(entry.first);
-        }
-        for (long distinctKey : keysToRemove) {
-            group.distinctMapView->remove(std::optional<long>{distinctKey});
-        }
+        std::visit(
+            [](auto& state) {
+                state.pendingUpdates.clear();
+                if (state.mapView == nullptr) {
+                    return;
+                }
+                auto* entries = state.mapView->entries();
+                if (entries == nullptr) {
+                    return;
+                }
+                using Key = std::decay_t<decltype(entries->begin()->first)>;
+                std::vector<Key> keysToRemove;
+                keysToRemove.reserve(entries->size());
+                for (const auto& entry : *entries) {
+                    keysToRemove.push_back(entry.first);
+                }
+                for (const auto& key : keysToRemove) {
+                    state.mapView->remove(std::optional<Key>{key});
+                }
+            },
+            group.state);
     }
 }
 
@@ -424,14 +424,14 @@ void SharedDistinctCountContainerFunction::getValue(BinaryRowData* aggValue)
 void SharedDistinctCountContainerFunction::cleanup()
 {
     for (auto& group : groups_) {
-        group.pendingDistinctUpdates.clear();
+        std::visit([](auto& state) { state.pendingUpdates.clear(); }, group.state);
     }
 }
 
 void SharedDistinctCountContainerFunction::close()
 {
     for (auto& group : groups_) {
-        group.pendingDistinctUpdates.clear();
+        std::visit([](auto& state) { state.pendingUpdates.clear(); }, group.state);
     }
 }
 
@@ -443,37 +443,16 @@ void SharedDistinctCountContainerFunction::setCurrentGroupKey(RowData* key)
 void SharedDistinctCountContainerFunction::updateInnerState()
 {
     for (auto& group : groups_) {
-        if (group.distinctMapView != nullptr && !group.pendingDistinctUpdates.empty()) {
-            group.distinctMapView->putByBatch(group.pendingDistinctUpdates);
-        }
-        group.pendingDistinctUpdates.clear();
-        if (group.distinctMapView != nullptr) {
-            group.distinctMapView->cleanup();
-        }
-    }
-}
-
-long SharedDistinctCountContainerFunction::getRowFieldValueFromVB(
-    omnistream::VectorBatch* input, int columnIdx, int rowIdx, DataTypeId typeId, bool& isNull) const
-{
-    auto* columnData = input->Get(columnIdx);
-    switch (typeId) {
-        case DataTypeId::OMNI_INT: {
-            auto* intColumn = dynamic_cast<omniruntime::vec::Vector<int>*>(columnData);
-            if (intColumn == nullptr) {
-                throw std::runtime_error("Input column type mismatch for shared DISTINCT.");
-            }
-            isNull = intColumn->IsNull(rowIdx);
-            return isNull ? 0L : static_cast<long>(intColumn->GetValue(rowIdx));
-        }
-        case DataTypeId::OMNI_LONG: {
-            auto* longColumn = dynamic_cast<omniruntime::vec::Vector<long>*>(columnData);
-            if (longColumn == nullptr) {
-                throw std::runtime_error("Input column type mismatch for shared DISTINCT.");
-            }
-            isNull = longColumn->IsNull(rowIdx);
-            return isNull ? 0L : longColumn->GetValue(rowIdx);
-        }
-        default: throw std::runtime_error("Unsupported shared DISTINCT key type.");
+        std::visit(
+            [](auto& state) {
+                if (state.mapView != nullptr && !state.pendingUpdates.empty()) {
+                    state.mapView->putByBatch(state.pendingUpdates);
+                }
+                state.pendingUpdates.clear();
+                if (state.mapView != nullptr) {
+                    state.mapView->cleanup();
+                }
+            },
+            group.state);
     }
 }

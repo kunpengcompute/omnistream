@@ -315,6 +315,13 @@ private:
                         preparedData.stateIterators.push_back(
                             std::make_unique<HeapSingleStateIterator<K, VoidNamespace, S>>(
                                 table, kvStateId, preparedData.keyGroupPrefixBytes));
+                    } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::EXTERNAL_BIGINT_BK) {
+                        using S = emhash7::HashMap<std::u32string, int64_t>*;
+                        auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, S>*>(stateTablePtr);
+                        preparedData.metaInfoSnapshots.push_back(table->getMetaInfo()->snapshot());
+                        preparedData.stateIterators.push_back(
+                            std::make_unique<HeapSingleStateIterator<K, VoidNamespace, S>>(
+                                table, kvStateId, preparedData.keyGroupPrefixBytes));
                     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::VARCHAR_BK) {
                         // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string>.
                         using S = emhash7::HashMap<std::string, std::string>*;

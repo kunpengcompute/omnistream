@@ -756,6 +756,9 @@ void HeapKeyedStateBackendBuilder<K>::restoreEntryToHeap(
         } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::INT_BK) {
             addMapEntryToStateTable<std::string, int>(
                 backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
+        } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::EXTERNAL_BIGINT_BK) {
+            addMapEntryToStateTable<std::u32string, int64_t>(
+                backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
         } else if (mapKeyId == BackendDataType::VARCHAR_BK && mapValId == BackendDataType::VARCHAR_BK) {
             // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string>.
             addMapEntryToStateTable<std::string, std::string>(

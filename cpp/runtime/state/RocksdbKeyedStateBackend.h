@@ -218,6 +218,9 @@ public:
                     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::INT_BK) {
                         delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, std::string, int32_t>*>(
                             stateTablePtr);
+                    } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::EXTERNAL_BIGINT_BK) {
+                        delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, std::u32string, int64_t>*>(
+                            stateTablePtr);
                     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::VARCHAR_BK) {
                         // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string>.
                         delete reinterpret_cast<RocksdbMapStateTable<K, VoidNamespace, std::string, std::string>*>(
@@ -256,11 +259,9 @@ public:
                             stateTablePtr);
                     } else if (
                         keyId == BackendDataType::BIGINT_BK && valueId == BackendDataType::INTERVAL_JOIN_CACHE_BK) {
-                        delete reinterpret_cast<RocksdbMapStateTable<
-                            K,
-                            VoidNamespace,
-                            int64_t,
-                            std::shared_ptr<IntervalJoinCache>>*>(stateTablePtr);
+                        delete reinterpret_cast<
+                            RocksdbMapStateTable<K, VoidNamespace, int64_t, std::shared_ptr<IntervalJoinCache>>*>(
+                            stateTablePtr);
                     } else if (
                         (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::BIGINT_BK) ||
                         (keyId == BackendDataType::OBJECT_BK && valueId == BackendDataType::POJO_BK) ||
@@ -566,6 +567,9 @@ uintptr_t RocksdbKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSeri
             namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::INT_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::string, int32_t>(
+            namespaceSerializer, stateDesc);
+    } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::EXTERNAL_BIGINT_BK) {
+        return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, std::u32string, int64_t>(
             namespaceSerializer, stateDesc);
     } else if (keyId == BackendDataType::VARCHAR_BK && valueId == BackendDataType::VARCHAR_BK) {
         // JSON_OBJECTAGG: MapView<VoidNamespace, std::string, std::string> (key -> value JSON text).
