@@ -73,11 +73,15 @@ private:
     nlohmann::json description_;
     std::vector<std::string> inputTypeStrs_;
     std::vector<std::string> outputTypeStrs_;
+    // 输入列声明的 Omni DataTypeId，与 inputTypeStrs_ 一一对应（用于透传列类型保真/重标）。
+    std::vector<omniruntime::type::DataTypeId> inputTypeIds_;
     std::vector<omniruntime::type::DataTypeId> outputTypeIds_;
     WindowAssigner<TimeWindow>* windowAssigner_ = nullptr;
     int64_t rowtimeIndex_ = -1;
     std::string shiftTimeZone_ = "UTC";
     bool isEventTime_ = true;
+    // 无状态红线：本计数只能是普通成员/metric，绝不可改为 managed state。
+    // Flink 的同名算子是纯无状态算子，若此处引入 state 会违反 savepoint 兼容契约。
     int64_t numNullRowTimeRecordsDropped_ = 0;
     TimestampedCollector* collector_ = nullptr;
 };
