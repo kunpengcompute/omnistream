@@ -559,11 +559,3 @@ HeapMapState<K, N, UK, UV>* HeapMapState<K, N, UK, UV>::update(
     existingState->vectorBatchStateTable = vectorBatchSideTable;
     return existingState;
 }
-
-// template<typename K, typename N, typename UK, typename UV>
-// void HeapMapState<K, N, UK, UV>::addVectorBatch(omnistream::VectorBatch *vectorBatch)
-// {
-//     // delegate to State::addVectorBatch so the running VectorBatch metric counters
-//     // (vbDataSize_/vbCount_) are maintained (this override otherwise duplicated the base push_back).
-//     State::addVectorBatch(vectorBatch);
-// }

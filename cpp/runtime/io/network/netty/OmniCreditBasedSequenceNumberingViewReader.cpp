@@ -422,8 +422,7 @@ void OmniCreditBasedSequenceNumberingViewReader::SerializeBufferAndBacklog(Vecto
             SerializeVectorBatchBufferToRowData(vectorBatchBuffer);
         }
     } else {
-        // this is not no longer supported, because all the event are serialized in memorySegment format
-        //  SerializeEvent(vectorBatchBuffer);
+        // Events are serialized in MemorySegment buffers.
         throw std::runtime_error("vectorBatchBuffer should not be in event type..........");
     }
 }
@@ -444,8 +443,6 @@ void OmniCreditBasedSequenceNumberingViewReader::SerializeVectorBatchBuffer(Vect
     ObjectSegment* objectSegment = vectorBatchBuffer->GetObjectSegment();
     int vectorBatchSize = vectorBatchBuffer->GetSize();
     auto offset = vectorBatchBuffer->GetOffset();
-
-    // std::shared_ptr<NettyBufferInfo> bufferInfo = nullptr;
 
     if (!currentInUseNettyMemorySegment) {
         currentInUseNettyMemorySegment = localNettyBufferPool_->requestBufferBlocking();
