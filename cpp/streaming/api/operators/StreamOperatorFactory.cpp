@@ -567,9 +567,10 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         op->setProcessingTimeService(new SystemProcessingTimeService());
         op->setup();
         op->setDescription(opDescriptionJSON);
-        // Save-side state schema/serializers are Flink-compatible; restore is added together
-        // with checkpoint/savepoint support.
-        op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
+        // The interval-join cache value has no restore branch in HeapRestoreKVState yet, so a
+        // compatible savepoint could pass the pre-check but fail on restore. Keep this in sync
+        // with RowTimeIntervalJoin until restore is implemented and covered by tests.
+        op->setFlinkSavepointUnsupported("ProcTimeIntervalJoin savepoints are unsupported");
         LOG("Operator ProcTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<TwoInputStreamOperator*>(op);
     } else if (uniqueName == OPERATOR_NAME_SINK_UPSERT_MATERIALIZER) {
@@ -1230,9 +1231,10 @@ StreamOperator* StreamOperatorFactory::CreateProcTimeIntervalJoinOp(
                                                  : new SystemProcessingTimeService());
     op->setup(std::move(task));
     op->setDescription(opDescriptionJSON);
-    // Save-side state schema/serializers are Flink-compatible; restore is added together with
-    // checkpoint/savepoint support.
-    op->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
+    // The interval-join cache value has no restore branch in HeapRestoreKVState yet, so a
+    // compatible savepoint could pass the pre-check but fail on restore. Keep this in sync
+    // with RowTimeIntervalJoin until restore is implemented and covered by tests.
+    op->setFlinkSavepointUnsupported("ProcTimeIntervalJoin savepoints are unsupported");
     LOG("Operator ProcTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
     return static_cast<TwoInputStreamOperator*>(op);
 }

@@ -101,7 +101,11 @@ omnistream::VectorBatch* BuildJoinBatch(
     for (auto type : rightTypes) {
         outputTypes.push_back(static_cast<omniruntime::type::DataTypeId>(type));
     }
-    auto* batch = omnistream::VectorBatch::CreateVectorBatch(static_cast<int32_t>(rows.size()), outputTypes);
+    // Hold the batch with RAII so an unsupported output type thrown by FillOutputColumn (or any
+    // other failure while filling) releases the batch and its vectors during stack unwinding.
+    // Ownership is transferred to the caller only on the successful return path via release().
+    std::unique_ptr<omnistream::VectorBatch> batch(
+        omnistream::VectorBatch::CreateVectorBatch(static_cast<int32_t>(rows.size()), outputTypes));
     int32_t outputColumn = 0;
     for (int32_t i = 0; i < static_cast<int32_t>(leftTypes.size()); ++i) {
         FillOutputColumn(batch->Get(outputColumn), rows, true, i, leftTypes[i]);
@@ -121,7 +125,7 @@ omnistream::VectorBatch* BuildJoinBatch(
             batch->setTimestamp(i, outputTimestamp);
         }
     }
-    return batch;
+    return batch.release();
 }
 
 } // namespace interval_join_base_detail
