@@ -13,16 +13,14 @@
 #define FLINK_TNEL_DROPUPDATEBEFOREOPERATOR_H
 
 #include <memory>
-#include <nlohmann/json.hpp>
-#include <vector>
+#include <string>
 
-#include "core/include/common.h"
+#include <nlohmann/json.hpp>
+
 #include "streaming/api/operators/AbstractStreamOperator.h"
 #include "streaming/api/operators/OneInputStreamOperator.h"
-#include "streaming/api/operators/TimestampedCollector.h"
-#include "table/data/RowKind.h"
-#include "table/data/util/VectorBatchUtil.h"
-#include "table/data/vectorbatch/VectorBatch.h"
+
+class TimestampedCollector;
 
 namespace omnistream {
 
@@ -45,105 +43,38 @@ namespace omnistream {
  */
 class DropUpdateBeforeOperator : public OneInputStreamOperator, public AbstractStreamOperator<int> {
 public:
-    explicit DropUpdateBeforeOperator(const nlohmann::json& description, Output* output) : description_(description)
-    {
-        this->setOutput(output);
-        LOG("DropUpdateBeforeOperator description: " << description);
-    }
+    explicit DropUpdateBeforeOperator(const nlohmann::json& description, Output* output);
 
-    ~DropUpdateBeforeOperator() override = default;
+    ~DropUpdateBeforeOperator() override;
 
-    void processBatch(StreamRecord* input) override
-    {
-        // The operator takes ownership of the incoming StreamRecord and must release it on every
-        // path (see StreamCalcBatch.cpp and KeyedProcessOperator). The VectorBatch it wraps is
-        // released or forwarded separately below.
-        auto inputGuard = std::unique_ptr<StreamRecord>(input);
-        // Align with Flink's StreamFilter, which forwards the original element and therefore keeps
-        // its record-level timestamp. Both collect paths below must carry this timestamp.
-        timestampedCollector_->setTimestamp(input);
-        auto* record = reinterpret_cast<VectorBatch*>(input->getValue());
-        const int32_t rowCount = record->GetRowCount();
-        if (rowCount <= 0) {
-            delete record;
-            return;
-        }
-        RowKind* rowKinds = record->getRowKinds();
-        std::vector<int32_t> keptRowIds;
-        keptRowIds.reserve(rowCount);
-        for (int32_t i = 0; i < rowCount; ++i) {
-            if (rowKinds[i] != RowKind::UPDATE_BEFORE) {
-                keptRowIds.push_back(i);
-            }
-        }
-        if (keptRowIds.empty()) {
-            // All rows are UPDATE_BEFORE: emit nothing.
-            delete record;
-            return;
-        }
-        if (static_cast<size_t>(rowCount) == keptRowIds.size()) {
-            // Nothing to drop: forward the original batch as-is.
-            timestampedCollector_->collect(record);
-            return;
-        }
-        auto* outputBatch = VectorBatchUtil::buildNewVectorBatchByRowIds(record, keptRowIds);
-        timestampedCollector_->collect(outputBatch);
-        delete record;
-    }
+    void processBatch(StreamRecord* input) override;
 
-    void processElement(StreamRecord* record) override
-    {
-        NOT_IMPL_EXCEPTION;
-    }
+    void processElement(StreamRecord* record) override;
 
-    void open() override
-    {
-        INFO_RELEASE("DropUpdateBefore descriptionJson: " << description_.dump());
-        timestampedCollector_ = new TimestampedCollector(this->output);
-    }
+    void open() override;
 
-    void close() override
-    {
-        if (timestampedCollector_ != nullptr) {
-            timestampedCollector_->close();
-            delete timestampedCollector_;
-            timestampedCollector_ = nullptr;
-        }
-        AbstractStreamOperator<int>::close();
-    }
+    void close() override;
 
-    const char* getName() override
-    {
-        return "DropUpdateBefore";
-    }
+    const char* getName() override;
 
-    void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override
-    {
-        LOG("DropUpdateBeforeOperator initializeState()");
-        // DropUpdateBefore is stateless, so there is nothing to initialize.
-    }
+    void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override;
 
-    void ProcessWatermark(Watermark* watermark) override
-    {
-        output->emitWatermark(watermark);
-    }
+    void SetOperatorID(const std::string& operatorId) override;
 
-    void processWatermarkStatus(WatermarkStatus* watermarkStatus) override
-    {
-        output->emitWatermarkStatus(watermarkStatus);
-    }
+    OperatorSnapshotFutures* SnapshotState(
+        long checkpointId,
+        long timestamp,
+        CheckpointOptions* checkpointOptions,
+        std::shared_ptr<CheckpointStreamFactory> storageLocation,
+        const std::shared_ptr<OmniTaskBridge>& bridge) override;
 
-    std::string getTypeName() override
-    {
-        std::string typeName = "DropUpdateBefore";
-        typeName.append(__PRETTY_FUNCTION__);
-        return typeName;
-    }
+    void ProcessWatermark(Watermark* watermark) override;
 
-    std::shared_ptr<omnistream::TaskMetricGroup> GetMectrics() override
-    {
-        return AbstractStreamOperator::GetMectrics();
-    }
+    void processWatermarkStatus(WatermarkStatus* watermarkStatus) override;
+
+    std::string getTypeName() override;
+
+    std::shared_ptr<omnistream::TaskMetricGroup> GetMectrics() override;
 
 private:
     nlohmann::json description_;
