@@ -17,6 +17,7 @@
  */
 
 #include "stringvalue_decoder.h"
+#include "org_apache_flink_types_StringValueHelper.h"
 
 #include <asm/hwcap.h>
 #include <jni.h>

@@ -16,7 +16,7 @@
  * limitations under the License.
  */
 
-package org.apache.flink;
+package org.apache.flink.types;
 
 import org.apache.flink.core.memory.ContiguousDataInputView;
 import org.apache.flink.core.memory.ContiguousDataOutputView;

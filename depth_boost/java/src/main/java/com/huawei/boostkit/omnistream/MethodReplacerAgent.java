@@ -30,79 +30,28 @@ public class MethodReplacerAgent {
         }
         loadNativeLibrary();
         LOG.info(
-                "MethodReplacerAgent config: targets={}, replaceMethods={}, lowerMethods={}, blankMethods={}",
+                "MethodReplacerAgent config: targets={}, lowerMethods={}, blankMethods={}",
                 join(config.targetClasses),
-                join(config.replaceMethods),
                 join(config.lowerMethods),
                 join(config.blankMethods));
-
-        MethodDescription replaceMethod =
-                new MethodDescription.ForLoadedMethod(
-                        ReplaceHelper.class.getMethod("replaceAllFast", String.class, String.class, String.class)
-                );
 
         MethodDescription lowerMethod =
                 new MethodDescription.ForLoadedMethod(
                         LowerCaseHelper.class.getMethod("toLowerCaseFast", String.class)
                 );
 
-        // CRC32: in Utils class, replace Crc32.crc32(byte[],int,int) -> Crc32Helper.crc32Fast
-        MethodDescription crc32Method =
-                new MethodDescription.ForLoadedMethod(
-                        Crc32Helper.class.getMethod("crc32Fast", byte[].class, int.class, int.class)
-                );
-
         new AgentBuilder.Default()
                 .type(namedAny(config.targetClasses))
-                .transform((builder, typeDescription, classLoader, module, protectionDomain) ->
-                        builder.visit(
-                                MemberSubstitution.strict()
-                                        .method(
-                                                ElementMatchers.named("crc32")
-                                                        .and(ElementMatchers.takesArguments(byte[].class, int.class, int.class))
-                                                        .and(ElementMatchers.isStatic())
-                                                        .and(ElementMatchers.isDeclaredBy(
-                                                                ElementMatchers.named("org.example.Crc32")))
-                                        )
-                                        .replaceWith(crc32Method)
-                                        .on(ElementMatchers.any())
-                        )
-                )
                 .transform((builder, typeDescription, classLoader, module, protectionDomain) -> {
-                            LOG.info("transform running for {}", typeDescription.getName());
-                            // replaceAll
-                            if (config.replaceMethods.length > 0) {
-                                builder = builder.visit(
-                                        MemberSubstitution.strict()
-                                                .method(
-                                                        ElementMatchers.named("replaceAll")
-                                                                .and(ElementMatchers.takesArguments(String.class, String.class))
-                                                                .and(ElementMatchers.isDeclaredBy(String.class))
-                                                )
-                                                .replaceWith(replaceMethod)
-                                                .on(namedAny(config.replaceMethods))
-                                );
-                            }
-
-                            // toLowerCase
-                            if (config.lowerMethods.length > 0) {
-                                builder = builder.visit(
-                                        MemberSubstitution.strict()
-                                                .method(
-                                                        ElementMatchers.named("toLowerCase")
-                                                                .and(ElementMatchers.takesArguments(0))
-                                                                .and(ElementMatchers.isDeclaredBy(String.class))
-                                                )
-                                                .replaceWith(lowerMethod)
-                                                .on(namedAny(config.lowerMethods))
-                                );
-                            }
-
-                            // Keep the original Flink isBlank calls regardless of blankMethods.
-
-                            return builder;
-                        }
-                )
+                    LOG.info("transform running for {}", typeDescription.getName());
+                    return builder.visit(
+                            MemberSubstitution.strict()
+                                    .method(ElementMatchers.named("toLowerCase")
+                                            .and(ElementMatchers.takesArguments(0))
+                                            .and(ElementMatchers.isDeclaredBy(String.class)))
+                                    .replaceWith(lowerMethod)
+                                    .on(namedAny(config.lowerMethods)));
+                })
                 .installOn(inst);
 
     }
@@ -190,17 +139,14 @@ public class MethodReplacerAgent {
 
     private static final class AgentConfig {
         private final String[] targetClasses;
-        private final String[] replaceMethods;
         private final String[] lowerMethods;
         private final String[] blankMethods;
 
         private AgentConfig(
                 String[] targetClasses,
-                String[] replaceMethods,
                 String[] lowerMethods,
                 String[] blankMethods) {
             this.targetClasses = targetClasses;
-            this.replaceMethods = replaceMethods;
             this.lowerMethods = lowerMethods;
             this.blankMethods = blankMethods;
         }
@@ -209,15 +155,13 @@ public class MethodReplacerAgent {
             Map<String, String> agentArgs = parseAgentArgs(args);
             return new AgentConfig(
                     configuredValues(agentArgs, "targets", "agent.targets"),
-                    configuredValues(agentArgs, "replaceMethods", "agent.replaceMethods"),
                     configuredValues(agentArgs, "lowerMethods", "agent.lowerMethods"),
                     configuredValues(agentArgs, "blankMethods", "agent.blankMethods"));
         }
 
         private boolean hasTransformConfig() {
             // blankMethods is retained for configuration compatibility only.
-            return targetClasses.length > 0
-                    && (replaceMethods.length > 0 || lowerMethods.length > 0);
+            return targetClasses.length > 0 && lowerMethods.length > 0;
         }
 
         private static Map<String, String> parseAgentArgs(String args) {
