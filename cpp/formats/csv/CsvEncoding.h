@@ -57,7 +57,7 @@ struct CsvFormatOptions {
 };
 
 // Append one field applying Jackson 2.12.4 loose quoting: quote when the value
-// exceeds 24 bytes, contains a byte below max(separator, quote, '\n') + 1, or
+// exceeds 24 UTF-16 code units, contains a byte below max(separator, quote, '\n') + 1, or
 // contains the control-escape char; inside quotes the quote and the configured
 // escape char are doubled. Used for strings, decimals and temporal text; typed
 // number/boolean values go through appendRawField instead.
@@ -72,12 +72,16 @@ inline void appendQuotedField(std::string& out, const std::string& value, const 
     unsigned char quoteEscape = quote; // ESCAPE_QUOTE_CHAR_WITH_ESCAPE_CHAR defaults to false.
 
     bool needQuote = false;
-    if (value.size() > 24) {
-        needQuote = true;
-    } else {
-        for (char c : value) {
-            unsigned char uc = static_cast<unsigned char>(c);
-            if (uc < minSafe || uc == quoteEscape || uc == controlEscape) {
+    size_t utf16Length = 0;
+    for (unsigned char byte : value) {
+        if (byte < minSafe || byte == quoteEscape || byte == controlEscape) {
+            needQuote = true;
+            break;
+        }
+        if ((byte & 0xC0) != 0x80) {
+            // The input is UTF-8. A four-byte sequence represents a surrogate pair in Java.
+            utf16Length += byte >= 0xF0 ? 2 : 1;
+            if (utf16Length > 24) {
                 needQuote = true;
                 break;
             }

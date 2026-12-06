@@ -44,6 +44,22 @@ TEST(CsvEncodingTest, JacksonLooseQuoting)
     EXPECT_EQ(quote(std::string(24, 'a')), std::string(24, 'a'));
 }
 
+TEST(CsvEncodingTest, JacksonLooseQuotingCountsUtf16Units)
+{
+    const std::string bmp = "\xE4\xB8\xAD";
+    const std::string supplementary = "\xF0\x9F\x98\x80";
+    std::string bmpAtLimit;
+    std::string supplementaryAtLimit;
+    for (int i = 0; i < 12; ++i) {
+        bmpAtLimit += bmp + bmp;
+        supplementaryAtLimit += supplementary;
+    }
+    EXPECT_EQ(quote(bmpAtLimit), bmpAtLimit);
+    EXPECT_EQ(quote(bmpAtLimit + bmp), "\"" + bmpAtLimit + bmp + "\"");
+    EXPECT_EQ(quote(supplementaryAtLimit), supplementaryAtLimit);
+    EXPECT_EQ(quote(supplementaryAtLimit + "a"), "\"" + supplementaryAtLimit + "a\"");
+}
+
 TEST(CsvEncodingTest, EscapeCharacterIsDoubledWhenConfigured)
 {
     CsvFormatOptions opts;
