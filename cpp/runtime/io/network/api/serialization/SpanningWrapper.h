@@ -13,6 +13,9 @@
 #ifndef FLINK_TNEL_SPANNINGWRAPPER_H
 #define FLINK_TNEL_SPANNINGWRAPPER_H
 
+#include <algorithm>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 #include <memory>
 #include "core/utils/ByteBuffer.h"
@@ -84,6 +87,8 @@ public:
     }
 
 private:
+    static constexpr size_t MAX_RECORD_LENGTH = static_cast<size_t>(std::numeric_limits<int>::max());
+
     std::vector<uint8_t> buffer_; // internal buff to stick data, has the ownership
 
     int recordLength_;
@@ -98,7 +103,7 @@ private:
     inline bool isReadingLength() const;
     inline void updateLength(int length);
     inline int readLength(const uint8_t* buffer, int remaining);
-    inline void ensureBufferCapacity(int minLength);
+    inline void ensureBufferCapacity(size_t minLength);
     inline void copyIntoBuffer(const uint8_t* buffer, int offset, int length);
 };
 
@@ -145,6 +150,11 @@ inline void SpanningWrapper::transferFrom(NonSpanningWrapper& partial, int nextR
 {
     // LOG("nextRecordLength :" << nextRecordLength)
     updateLength(nextRecordLength);
+    const int partialRemaining = partial.remaining();
+    if (partialRemaining < 0 || static_cast<size_t>(partialRemaining) > static_cast<size_t>(nextRecordLength)) {
+        throw std::out_of_range("SpanningWrapper::transferFrom partial data exceeds record length");
+    }
+    ensureBufferCapacity(static_cast<size_t>(partialRemaining));
     accumulatedRecordBytes_ = partial.copyContentTo(buffer_.data());
     // LOG("after partial.copyContentTo : accumulatedRecordBytes_ is " << accumulatedRecordBytes_)
     partial.clear();
@@ -164,6 +174,9 @@ inline void SpanningWrapper::addNextChunkFromMemoryBuffer(const uint8_t* buffer,
     // LOG("numBytesRead ()  " << numBytesRead  << " numBytes   " << numBytes  <<   " remainNumBytes  " <<
     // remainNumBytes  )
     if (remainNumBytes == 0) {
+        if (hasFullRecord()) {
+            serializationReadBuffer_->setBuffer(buffer_.data(), accumulatedRecordBytes_, 0, recordLength_);
+        }
         return;
     }
 
@@ -173,6 +186,8 @@ inline void SpanningWrapper::addNextChunkFromMemoryBuffer(const uint8_t* buffer,
     // LOG("offset  " << offset   << " toCopy    " << toCopy  )
     if (toCopy > 0) {
         copyIntoBuffer(buffer, offset, toCopy);
+    } else if (hasFullRecord()) {
+        serializationReadBuffer_->setBuffer(buffer_.data(), accumulatedRecordBytes_, 0, recordLength_);
     }
 
     // 3. if there is leftover data in buffer_, ref the left one through leftover
@@ -191,16 +206,22 @@ inline bool SpanningWrapper::isReadingLength() const
 
 inline void SpanningWrapper::updateLength(int length)
 {
+    if (length < 0) {
+        throw std::invalid_argument("Invalid spanning record length: " + std::to_string(length));
+    }
     lengthBuffer_->clear();
     recordLength_ = length;
-    ensureBufferCapacity(length);
 }
 
-inline void SpanningWrapper::ensureBufferCapacity(int minLength)
+inline void SpanningWrapper::ensureBufferCapacity(size_t minLength)
 {
-    if (static_cast<size_t>(minLength) > buffer_.capacity()) {
-        int newCapacity_ = std::max(minLength, static_cast<int>(buffer_.capacity() * 2));
-        buffer_.reserve(newCapacity_);
+    if (minLength > MAX_RECORD_LENGTH) {
+        throw std::invalid_argument("Invalid spanning buffer capacity request: " + std::to_string(minLength));
+    }
+    if (minLength > buffer_.size()) {
+        const size_t doubled = buffer_.size() <= MAX_RECORD_LENGTH / 2 ? buffer_.size() * 2 : MAX_RECORD_LENGTH;
+        const size_t newSize = std::max(minLength, doubled);
+        buffer_.resize(newSize);
     }
 }
 
@@ -219,9 +240,20 @@ inline int SpanningWrapper::readLength(const uint8_t* buffer, int remaining)
 
 inline void SpanningWrapper::copyIntoBuffer(const uint8_t* buffer, int offset, int length)
 {
-    auto ret = memcpy_s(buffer_.data() + accumulatedRecordBytes_, length, buffer + offset, length);
-    if (ret != EOK) {
-        throw std::runtime_error("memcpy_s failed");
+    if (buffer == nullptr || offset < 0 || length < 0 || accumulatedRecordBytes_ < 0 ||
+        static_cast<size_t>(accumulatedRecordBytes_) > MAX_RECORD_LENGTH ||
+        static_cast<size_t>(length) > MAX_RECORD_LENGTH - static_cast<size_t>(accumulatedRecordBytes_)) {
+        throw std::out_of_range("SpanningWrapper::copyIntoBuffer out of bounds");
+    }
+    const size_t requiredSize = static_cast<size_t>(accumulatedRecordBytes_) + static_cast<size_t>(length);
+    ensureBufferCapacity(requiredSize);
+    const size_t destRemaining = buffer_.size() - static_cast<size_t>(accumulatedRecordBytes_);
+    if (length > 0) {
+        auto ret = memcpy_s(
+            buffer_.data() + accumulatedRecordBytes_, destRemaining, buffer + offset, static_cast<size_t>(length));
+        if (ret != EOK) {
+            throw std::runtime_error("memcpy_s failed");
+        }
     }
     accumulatedRecordBytes_ += length;
     if (hasFullRecord()) {

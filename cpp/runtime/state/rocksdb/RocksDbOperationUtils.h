@@ -50,11 +50,13 @@ public:
         }
 
         if (1 + stateColumnFamilyDescriptors.size() != stateColumnFamilyHandles.size()) {
-            delete db;
             for (auto* handle : stateColumnFamilyHandles) {
-                delete handle;
+                if (handle != nullptr) {
+                    db->DestroyColumnFamilyHandle(handle);
+                }
             }
             stateColumnFamilyHandles.clear();
+            delete db;
 
             throw std::runtime_error("Not all requested column family handles have been created");
         }

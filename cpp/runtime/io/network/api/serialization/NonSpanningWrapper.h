@@ -160,7 +160,7 @@ inline bool NonSpanningWrapper::hasCompleteLength() const
 
 inline bool NonSpanningWrapper::canReadRecord(int recordLength) const
 {
-    return recordLength <= remaining();
+    return recordLength >= 0 && recordLength <= remaining();
 }
 
 inline DeserializationResult& NonSpanningWrapper::readInto(IOReadableWritable& target)
