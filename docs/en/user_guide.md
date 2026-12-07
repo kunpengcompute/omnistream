@@ -32,6 +32,10 @@ In the SQL scenario, OmniStream supports switching between OmniStream jobs and n
 |Join|Supports switching between Join operators.|
 |Deduplicate|Supports switching between Deduplicate operators.|
 |Rank|Supports switching between Rank operators.|
+|WindowJoin|Supports switching between WindowJoin operators.|
+|WindowAggregate|Supports switching between WindowAggregate operators.|
+|GroupWindowAggregate|Supports switching between GroupWindowAggregate operators.|
+|GroupAggregate|Supports switching between GroupAggregate operators.|
 
 - Save Flink standard-format savepoints: When executing the `savepoint` or `stop` command, add the `--type compatible` parameter.
 
@@ -256,7 +260,7 @@ In the SQL scenario, follow the steps below to create and restore checkpoints or
     ./flink savepoint --type <native|canonical> <jobId> file:///path/to/savepoints
     ```
 
-    `--type` is used to specify the savepoint format, and its value can be `native` or `canonical`. `native` indicates saving savepoints in OmniStream native format, and `canonical` indicates saving savepoints in Flink standard format. Only the Join, Deduplicate, and Rank operators support job switching through savepoints in Flink standard format. Replace `<jobId>` and `file:///path/to/savepoints` with the actual job ID and savepoint storage directory, respectively. After the command is executed successfully, record the returned savepoint path.
+    `--type` is used to specify the savepoint format, and its value can be `native` or `canonical`. `native` indicates saving savepoints in OmniStream native format, and `canonical` indicates saving savepoints in Flink standard format. For job switching and supported operators, see [Job Switch Support](#job-switch-support). Replace `<jobId>` and `file:///path/to/savepoints` with the actual job ID and savepoint storage directory, respectively. After the command is executed successfully, record the returned savepoint path.
 
 3. Restore checkpoints or savepoints. Before resubmitting the SQL job, configure the path for the checkpoints or savepoints to be restored as `execution.savepoint.path` in sql-client. Then re-execute the table creation statements and the job submission statements.
 

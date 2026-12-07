@@ -214,11 +214,11 @@ OmniStream是鲲鹏BoostKit大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0
 
 7. 安装OmniStream和依赖库
 
-    1. 获取OmniStream 1.3.0主包和配套依赖包。两个包都从同一发布条目 tag_BoostKit_26.1.RC1.B030_001获取，与本文 ARM64 容器示例匹配。
+    1. 获取OmniStream 1.5.0主包和配套依赖包。请从同一版本的发布条目获取ARM64环境对应的软件包。
 
         | 软件包 | 用途 | 解压目录 | 安装路径 |
         | --- | --- | --- | --- |
-        | BoostKit-omniruntime-omnistream-1.3.0.zip | 必选，OmniStream主包 | OmniStream_Default | /usr/local/OmniStream |
+        | BoostKit-omniruntime-omnistream-1.5.0.zip | 必选，OmniStream主包 | OmniStream_Default | /usr/local/OmniStream |
         | Dependency_library_OmniStream.zip | 必选，运行依赖 | Dependency_library_Default | /opt/Dependency_library |
 
         在容器内创建并进入空的下载目录。
@@ -228,24 +228,19 @@ OmniStream是鲲鹏BoostKit大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0
         cd /opt/omnistream-packages
         ```
 
-        选择一种方式获取两个包。手动下载时，从[OmniStream发布页面](https://gitcode.com/openeuler/OmniStream/releases)选择上述标签，将文件复制到容器内的 /opt/omnistream-packages。也可以在该目录执行以下命令直接下载。
-
-        ```bash
-        wget --no-check-certificate https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.1.RC1.B030_001/BoostKit-omniruntime-omnistream-1.3.0.zip
-        wget --no-check-certificate https://gitcode.com/openeuler/OmniStream/releases/download/tag_BoostKit_26.1.RC1.B030_001/Dependency_library_OmniStream.zip
-        ```
+        从[OmniStream发布页面](https://gitcode.com/openeuler/OmniStream/releases)下载上述软件包，并复制到容器内的`/opt/omnistream-packages`目录。
 
         如发布条目提供对应文件的 SHA-256 值，按《[安装指南](./installation_guide.md#section16501429204018)》核验。然后执行以下命令检查两个ZIP包是否可完整读取。
 
         ```bash
-        unzip -t BoostKit-omniruntime-omnistream-1.3.0.zip
+        unzip -t BoostKit-omniruntime-omnistream-1.5.0.zip
         unzip -t Dependency_library_OmniStream.zip
         ```
 
         两项检查均通过后，执行以下命令解压。
 
         ```bash
-        unzip BoostKit-omniruntime-omnistream-1.3.0.zip
+        unzip BoostKit-omniruntime-omnistream-1.5.0.zip
         unzip Dependency_library_OmniStream.zip
         ```
 
@@ -295,9 +290,7 @@ OmniStream是鲲鹏BoostKit大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0
         ls -la /usr/local/OmniStream
         ```
 
-        应看到如下包。
-
-        ![OmniStream安装文件](figures/quick-start/omnistream-files.png)
+        输出应包含`boostkit-omniadaptor-flink-1.5.0.jar`和`libboostkit-omnistream.so.1.5.0`。
 
     4. 配置动态库搜索路径。
 
@@ -306,10 +299,10 @@ OmniStream是鲲鹏BoostKit大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0
         source /etc/profile
         ```
 
-    5. 检查`libtnel.so`的依赖是否完整。
+    5. 检查`libboostkit-omnistream.so.1.5.0`的依赖是否完整。
 
         ```bash
-        ldd /usr/local/OmniStream/libtnel.so | grep "not found"
+        ldd /usr/local/OmniStream/libboostkit-omnistream.so.1.5.0 | grep "not found"
         ```
 
         > ![](public_sys-resources/icon-note.gif) **说明：**
@@ -323,7 +316,7 @@ OmniStream是鲲鹏BoostKit大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0
         编辑前先运行以下命令，确认Java适配层JAR的实际路径。未找到或出现多个候选时，先检查对应发布包是否完整安装。
 
         ```bash
-        find /usr/local/OmniStream -maxdepth 1 -type f -name 'flink-tnel-*.jar' -print
+        find /usr/local/OmniStream -maxdepth 1 -type f -name 'boostkit-omniadaptor-flink-*.jar' -print
         ```
 
         ```bash
@@ -333,15 +326,11 @@ OmniStream是鲲鹏BoostKit大数据 [OmniRuntime](../../README.md#ZH-CN_TOPIC_0
         在`vi`中输入`/constructFlinkClassPath`并按`Enter`，定位到函数定义。在函数末尾的右花括号`}`之前找到`echo "$FLINK_CLASSPATH$FLINK_DIST"`一行，并用以下两行替换。JAR路径以实际安装结果为准。
 
         ```bash
-        OMNISTREAM_JAR=/usr/local/OmniStream/flink-tnel-0.1-SNAPSHOT.jar
+        OMNISTREAM_JAR=/usr/local/OmniStream/boostkit-omniadaptor-flink-1.5.0.jar
         echo "$OMNISTREAM_JAR:$FLINK_CLASSPATH$FLINK_DIST"
         ```
 
         按`Esc`键，输入`:wq`，按`Enter`键保存并退出。
-
-        修改后的配置示意如图。
-
-        ![Flink类路径配置](figures/quick-start/flink-classpath-config.png)
 
     2. 编辑Flink配置文件。
 
@@ -500,7 +489,7 @@ Flink启动后未找到对应的Flink进程。
 
 **回答**
 
-执行`ldd /usr/local/OmniStream/libtnel.so | grep "not found"`检查动态库依赖，安装缺失依赖。
+执行`ldd /usr/local/OmniStream/libboostkit-omnistream.so.1.5.0 | grep "not found"`检查动态库依赖，安装缺失依赖。
 
 ### Flink日志提示无法解析配置
 

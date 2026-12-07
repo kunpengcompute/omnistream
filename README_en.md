@@ -2,6 +2,7 @@
 
 ## Latest Updates<a name="ZH-CN_TOPIC_0000002517961774"></a>
 
+- OmniStream 1.5.0 adds SQL Correlate, operator-level metrics for Calc and Correlate, CSV support in the filesystem connector, task-level fallback for unsupported sources and sinks, additional Boolean and NULL predicates, and configurable source idle timeout. It also expands Flink-compatible savepoint job switching to WindowJoin, WindowAggregate, GroupWindowAggregate, and GroupAggregate.
 - \[2026-06-30\]: Released OmniStream 1.3.0. Added the following support in SQL scenarios: WindowAgg and WindowJoin operators are supported. The Calc operator supports UDF registration, as well as built-in functions such as JSON_VALUE, JSON_QUERY, COALESCE, PROCTIME_MATERIALIZE, CHAR_LENGTH, and TO_TIMESTAMP_LTZ. The Calc operator also supports data types including INTEGER and TIMESTAMP_WITH_LOCAL_TIMEZONE(3).
 - \[2026-03-30\]: Released OmniStream 1.2.0. Added the content of installing the header file on which the UDF translator depends, and introduced support for enabling the OmniStateStore feature in stateful scenarios.
 - \[2025-12-30\]: Released OmniStream 1.1.0. Added the task-level operator rollback mechanism in SQL scenarios, and added checkpoint and restore support for KeyedCoProcess in DataStream scenarios.
@@ -88,8 +89,8 @@ OmniStream has restrictions on supported data types, operators, and state backen
 - Flink stores states in the memory state backend, and the memory usage grows over time as the volume of data increases. In comparison, OmniStream uses the columnar vectorized architecture to optimize performance. Its state storage behaves the same as the native Flink while delivering a higher processing speed and consuming the memory space faster. Therefore, the Nexmark benchmark test cases support a maximum of 50 million data records.
 - In SQL scenarios, checkpoints and savepoints are supported. The related configuration options and commands are consistent with those of the open-source Flink community.
 - In SQL scenarios, when Kafka is used as a data source, running in multi-parallelism mode is not supported. In other scenarios, In other scenarios, high parallelism is currently supported only for stateless operators.
-- In SQL scenarios, OmniStream supports saving savepoints in Flink standard format via the command line `./flink savepoint/stop --type [compatible]`. Currently, only Join, Deduplicate, and Rank operators are supported.
-- In SQL scenarios, OmniStream supports restoring savepoints in Flink standard format via the parameter `"SET 'omni.recovery.savepoint.format' = 'compatible'"`. Currently, only Join, Deduplicate, and Rank operators are supported.
+- In SQL scenarios, OmniStream supports saving savepoints in Flink standard format via the command line `./flink savepoint/stop --type [compatible]`. See the [supported operators](docs/en/user_guide.md#types-of-operators-that-support-job-switching).
+- In SQL scenarios, OmniStream supports restoring savepoints in Flink standard format via the parameter `"SET 'omni.recovery.savepoint.format' = 'compatible'"`. See the [supported operators](docs/en/user_guide.md#types-of-operators-that-support-job-switching).
 
 **DataStream<a name="zh-cn_topic_0000002512242608_section14862183194614"></a>**
 
