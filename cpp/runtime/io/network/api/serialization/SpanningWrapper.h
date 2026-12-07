@@ -32,7 +32,7 @@ public:
     SpanningWrapper();
     ~SpanningWrapper();
     inline bool hasFullRecord() const;
-    inline int getNumGatheredBytes() const;
+    inline size_t getNumGatheredBytes() const;
     inline void clear();
 
     inline DataInputView& getInputView();
@@ -45,16 +45,16 @@ public:
     {
         LOG("SpanningWrapper GetUnconsumedSegment position: " << lengthBuffer_->position());
         if (lengthBuffer_->position() > 0) {
-            uint8_t* data = new uint8_t[lengthBuffer_->position()];
-            MemorySegment* memorySegment = new MemorySegment(data, lengthBuffer_->position());
+            auto memorySegment = std::make_unique<MemorySegment>(lengthBuffer_->position());
             memorySegment->put(0, lengthBuffer_->getValue(), 0, lengthBuffer_->position());
             ::datastream::NetworkBuffer* networkBuffer = new ::datastream::NetworkBuffer(
-                memorySegment,
+                memorySegment.get(),
                 lengthBuffer_->position(),
                 0,
                 std::make_shared<OriginalNetworkBufferRecycler>(),
                 ObjectBufferDataType::DATA_BUFFER,
                 true);
+            memorySegment.release();
             return networkBuffer;
         } else if (recordLength_ == -1) {
             return nullptr;
@@ -65,24 +65,34 @@ public:
 
     ::datastream::NetworkBuffer* CopyDataBuffer()
     {
+        if (recordLength_ < 0 || accumulatedRecordBytes_ < 0 || accumulatedRecordBytes_ > recordLength_ ||
+            static_cast<size_t>(accumulatedRecordBytes_) > buffer_.size() || leftOverStart_ < 0 ||
+            leftOverLimit_ < leftOverStart_ || (leftOverLimit_ > 0 && leftOverData_ == nullptr)) {
+            throw std::out_of_range("Invalid unconsumed record bounds");
+        }
         int leftOverSize = leftOverLimit_ - leftOverStart_;
-        int unconsumedSize = LENGTH_BYTES + accumulatedRecordBytes_ + leftOverSize;
+        const size_t totalSize = static_cast<size_t>(LENGTH_BYTES) + static_cast<size_t>(accumulatedRecordBytes_) +
+                                 static_cast<size_t>(leftOverSize);
+        if (totalSize > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            throw std::length_error("Unconsumed record exceeds supported buffer capacity");
+        }
+        const int unconsumedSize = static_cast<int>(totalSize);
         auto serializer = std::make_shared<DataOutputSerializer>(unconsumedSize);
         serializer->writeInt(recordLength_);
         serializer->write(buffer_.data(), accumulatedRecordBytes_, 0, accumulatedRecordBytes_);
         if (leftOverData_ != nullptr) {
-            serializer->write(const_cast<uint8_t*>(leftOverData_), 0, leftOverStart_, leftOverSize);
+            serializer->write(const_cast<uint8_t*>(leftOverData_), leftOverLimit_, leftOverStart_, leftOverSize);
         }
-        uint8_t* data = new uint8_t[unconsumedSize];
-        MemorySegment* memorySegment = new MemorySegment(data, unconsumedSize);
+        auto memorySegment = std::make_unique<MemorySegment>(unconsumedSize);
         memorySegment->put(0, serializer->getData(), 0, unconsumedSize);
         ::datastream::NetworkBuffer* networkBuffer = new ::datastream::NetworkBuffer(
-            memorySegment,
+            memorySegment.get(),
             unconsumedSize,
             0,
             std::make_shared<OriginalNetworkBufferRecycler>(),
             ObjectBufferDataType::DATA_BUFFER,
             true);
+        memorySegment.release();
         return networkBuffer;
     }
 
@@ -163,6 +173,9 @@ inline void SpanningWrapper::transferFrom(NonSpanningWrapper& partial, int nextR
 // numBytes total number of bytes of buffer
 inline void SpanningWrapper::addNextChunkFromMemoryBuffer(const uint8_t* buffer, int numBytes)
 {
+    if (numBytes < 0 || (numBytes > 0 && buffer == nullptr)) {
+        throw std::invalid_argument("Invalid spanning input chunk");
+    }
     // 1. if the record length is not completed, get it
     // LOG("isReadingLength()  " << isReadingLength())
 #ifdef DEBUG
@@ -263,9 +276,10 @@ inline void SpanningWrapper::copyIntoBuffer(const uint8_t* buffer, int offset, i
     }
 }
 
-inline int SpanningWrapper::getNumGatheredBytes() const
+inline size_t SpanningWrapper::getNumGatheredBytes() const
 {
-    return accumulatedRecordBytes_ + (recordLength_ >= 0 ? LENGTH_BYTES : lengthBuffer_->position());
+    return static_cast<size_t>(accumulatedRecordBytes_) +
+           static_cast<size_t>(recordLength_ >= 0 ? LENGTH_BYTES : lengthBuffer_->position());
 }
 } // namespace omnistream::datastream
 

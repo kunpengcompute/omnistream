@@ -16,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <algorithm>
 #include <utils/ByteBuffer.h>
 
 #include "include/outputbuffer.h"
@@ -99,7 +101,11 @@ inline void DataOutputSerializer::copyEncoded(uint8_t* destination, const void* 
 
 inline DataOutputSerializer::DataOutputSerializer(int size)
 {
+    if (size < 0) {
+        throw std::invalid_argument("Negative output buffer capacity");
+    }
     this->data_ = new uint8_t[size];
+    capacity_ = size;
 }
 
 inline ByteBuffer* DataOutputSerializer::wrapAsByteBuffer()
@@ -136,6 +142,9 @@ inline void DataOutputSerializer::clear()
 
 inline void DataOutputSerializer::setPosition(int position)
 {
+    if (position < 0 || position > capacity_) {
+        throw std::out_of_range("Invalid output position");
+    }
     position_ = position;
 }
 
@@ -180,7 +189,11 @@ inline void DataOutputSerializer::writeShort(uint16_t value)
 
 inline void DataOutputSerializer::write(std::vector<uint8_t>& var)
 {
-    write(var.data(), var.size(), 0, var.size());
+    if (var.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        throw std::length_error("Output vector exceeds supported capacity");
+    }
+    const int size = static_cast<int>(var.size());
+    write(var.data(), size, 0, size);
 }
 
 inline void DataOutputSerializer::writeInt(uint32_t value)
@@ -223,17 +236,30 @@ inline void DataOutputSerializer::writeRecordTimestamp(uint64_t value)
 
 inline void DataOutputSerializer::write(uint8_t* buffer, int bufferSize, int dstOffset, int length)
 {
+    if (bufferSize < 0 || dstOffset < 0 || length < 0 || dstOffset > bufferSize || length > bufferSize - dstOffset ||
+        (length > 0 && buffer == nullptr)) {
+        throw std::out_of_range("Invalid output source bounds");
+    }
     expandDataBuffer(length);
+    if (length == 0) {
+        return;
+    }
     std::copy(buffer + dstOffset, buffer + dstOffset + length, data_ + position_);
     position_ += length;
 }
 
 inline void DataOutputSerializer::expandDataBuffer(int requiredSize)
 {
-    if (unlikely(position_ + requiredSize > capacity_)) {
+    constexpr int maxCapacity = std::numeric_limits<int>::max();
+    if (requiredSize < 0 || capacity_ < 0 || position_ < 0 || position_ > capacity_ ||
+        requiredSize > maxCapacity - position_) {
+        throw std::length_error("Output buffer capacity overflow");
+    }
+    const int requiredCapacity = position_ + requiredSize;
+    if (unlikely(requiredCapacity > capacity_)) {
         LOG("******************output buffer is full, expand the buffer****************************************");
-        capacity_ = (position_ + requiredSize) * 4;
-        uint8_t* newData = new uint8_t[capacity_];
+        const int newCapacity = requiredCapacity <= maxCapacity / 4 ? requiredCapacity * 4 : maxCapacity;
+        uint8_t* newData = new uint8_t[newCapacity];
         // when data_ is nullptr, memcpy_s return not EOK, will cause exception
         if (likely(data_ != nullptr)) {
             std::copy(data_, data_ + position_, newData);
@@ -244,6 +270,7 @@ inline void DataOutputSerializer::expandDataBuffer(int requiredSize)
             delete[] data_;
         }
         data_ = newData;
+        capacity_ = newCapacity;
 
         if (outputBufferStatus != nullptr) {
             this->outputBufferStatus->ownership = 1;
@@ -260,6 +287,9 @@ inline int DataOutputSerializer::getPosition()
 
 inline void DataOutputSerializer::writeUTF(std::string str)
 {
+    if (str.size() > 65535) {
+        throw std::length_error("Encoded string is too long");
+    }
     int strlen = str.length();
     int utflen = 0;
     int c;
@@ -277,7 +307,7 @@ inline void DataOutputSerializer::writeUTF(std::string str)
         }
     }
     if (utflen > 65535) {
-        THROW_RUNTIME_ERROR("Encoded string is too long: " + utflen);
+        THROW_RUNTIME_ERROR("Encoded string is too long: " + std::to_string(utflen));
     }
     expandDataBuffer(utflen + 2);
     int count = position_;
