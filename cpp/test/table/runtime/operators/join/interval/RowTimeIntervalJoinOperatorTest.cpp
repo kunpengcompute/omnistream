@@ -283,7 +283,7 @@ size_t cacheSize(JoinOperator* op, const std::string& stateName, const std::stri
 {
     op->setCurrentKey(makeKey(key));
     auto* descriptor = new MapStateDescriptor<int64_t, std::shared_ptr<IntervalJoinCache>>(
-        stateName, new LongSerializer(), new IntervalJoinCacheSerializer(2));
+        stateName, new LongSerializer(), new IntervalJoinCacheSerializer(2, {kTimeType, kKeyType}));
     descriptor->setKeyValueBackendTypeId(BackendDataType::BIGINT_BK, BackendDataType::INTERVAL_JOIN_CACHE_BK);
     auto* state = op->getRuntimeContext()->template getMapState<int64_t, std::shared_ptr<IntervalJoinCache>>(descriptor);
     auto* entries = state->entries();

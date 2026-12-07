@@ -44,7 +44,7 @@ private:
     std::shared_ptr<MultipleFuturesAvailabilityHelper> availabilityHelper;
     bool isPrepared = false;
     int8_t suspendNum = 2;
-    int32_t lastReadInputIndex;
+    int32_t lastReadInputIndex = 1;
     int selectFirstReadingInputIndex();
     int selectNextReadingInputIndex();
     void FullCheckAndSetAvailable();

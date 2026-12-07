@@ -68,6 +68,7 @@
 #include "table/runtime/operators/join/temporal/TemporalRowTimeJoinOperator.h"
 #include "table/runtime/operators/join/temporal/TemporalProcessTimeJoinOperator.h"
 #include "table/runtime/operators/join/interval/RowTimeIntervalJoinOperator.h"
+#include "table/runtime/operators/join/interval/ProcTimeIntervalJoinOperator.h"
 #include "runtime/operators/window/AggregateWindowOperator.h"
 #include "runtime/operators/window/tvf/WindowTableFunctionOperator.h"
 #include "table/runtime/operators/sink/SinkUpsertMaterializer.h"
@@ -256,6 +257,25 @@ void configureSavepoint(
         << operatorType << ", adaptorType=" << flinkSavepointAdaptorTypeName(adaptorInfo.type)
         << ", adaptorTypeCode=" << static_cast<int>(adaptorInfo.type)
         << ", reason=" << (adaptorInfo.reason.empty() ? "<none>" : adaptorInfo.reason));
+}
+
+bool IsProcTimeIntervalJoin(const nlohmann::json& description)
+{
+    return description.is_object() && description.contains("operator") &&
+           description["operator"].is_string() &&
+           description["operator"].get<std::string>() == "ProcTimeIntervalJoin";
+}
+
+bool IsProcTimeIntervalJoin(const std::string& description)
+{
+    if (description.empty()) {
+        return false;
+    }
+    try {
+        return IsProcTimeIntervalJoin(nlohmann::json::parse(description));
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 } // namespace
@@ -537,6 +557,22 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         op->setFlinkSavepointUnsupported("RowTimeIntervalJoin savepoints are unsupported");
         LOG("Operator RowTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<TwoInputStreamOperator*>(op);
+    } else if (uniqueName == OPERATOR_NAME_KEYED_CO_PROCESS &&
+               IsProcTimeIntervalJoin(opConfig.getDescription())) {
+        // Flink uses the runtime KeyedCoProcessOperator for processing-time interval joins. The
+        // native dispatcher therefore has to identify the proc-time join from the description
+        // marker and route it to the shared interval-join implementation.
+        auto opDescriptionJSON = opConfig.getDescription();
+        auto* op = new ProcTimeIntervalJoinOperator<std::shared_ptr<RowData>>(opDescriptionJSON, chainOutput);
+        op->setProcessingTimeService(new SystemProcessingTimeService());
+        op->setup();
+        op->setDescription(opDescriptionJSON);
+        // The interval-join cache value has no restore branch in HeapRestoreKVState yet, so a
+        // compatible savepoint could pass the pre-check but fail on restore. Keep this in sync
+        // with RowTimeIntervalJoin until restore is implemented and covered by tests.
+        op->setFlinkSavepointUnsupported("ProcTimeIntervalJoin savepoints are unsupported");
+        LOG("Operator ProcTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
+        return static_cast<TwoInputStreamOperator*>(op);
     } else if (uniqueName == OPERATOR_NAME_SINK_UPSERT_MATERIALIZER) {
         const auto description = opConfig.getDescription();
         auto* op = new SinkUpsertMaterializer<RowData*>(description, chainOutput);
@@ -642,6 +678,12 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
     } else if (operatorID == OPERATOR_NAME_PARTITION_COMMITTER) {
         return CreatePartitionCommitterOp(opDesc, chainOutput, task);
     } else if (operatorID == OPERATOR_NAME_KEYED_CO_PROCESS) {
+        // Flink plans processing-time interval joins on the generic KeyedCoProcessOperator. The
+        // operator class is TM-visible, so the native side identifies the interval join from the
+        // JSON description marker instead of from a dedicated planner operator class.
+        if (IsProcTimeIntervalJoin(opDesc.getDescription())) {
+            return CreateProcTimeIntervalJoinOp(opDesc, chainOutput, task);
+        }
         return CreateKeyedCoProcessOp(opDesc, chainOutput, task);
     } else if (operatorID == OPERATOR_NAME_ROW_TIME_INTERVAL_JOIN) {
         return CreateRowTimeIntervalJoinOp(opDesc, chainOutput, task);
@@ -1174,6 +1216,26 @@ StreamOperator* StreamOperatorFactory::CreateRowTimeIntervalJoinOp(
     op->setDescription(opDescriptionJSON);
     op->setFlinkSavepointUnsupported("RowTimeIntervalJoin savepoints are unsupported");
     LOG("Operator RowTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
+    return static_cast<TwoInputStreamOperator*>(op);
+}
+
+StreamOperator* StreamOperatorFactory::CreateProcTimeIntervalJoinOp(
+    OperatorPOD& opConfig, WatermarkGaugeExposingOutput* chainOutput, std::shared_ptr<omnistream::OmniStreamTask> task)
+{
+    auto description = opConfig.getDescription();
+    nlohmann::json opDescriptionJSON = nlohmann::json::parse(description);
+    auto* op = new ProcTimeIntervalJoinOperator<std::shared_ptr<RowData>>(opDescriptionJSON, chainOutput);
+    // Processing-time interval join needs the task's processing clock before initializeState().
+    // The DataStream/legacy path may pass a null task, so fall back to a standalone clock.
+    op->setProcessingTimeService(task != nullptr ? task->createProcessingTimeService()
+                                                 : new SystemProcessingTimeService());
+    op->setup(std::move(task));
+    op->setDescription(opDescriptionJSON);
+    // The interval-join cache value has no restore branch in HeapRestoreKVState yet, so a
+    // compatible savepoint could pass the pre-check but fail on restore. Keep this in sync
+    // with RowTimeIntervalJoin until restore is implemented and covered by tests.
+    op->setFlinkSavepointUnsupported("ProcTimeIntervalJoin savepoints are unsupported");
+    LOG("Operator ProcTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
     return static_cast<TwoInputStreamOperator*>(op);
 }
 

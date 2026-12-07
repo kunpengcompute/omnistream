@@ -456,17 +456,25 @@ StreamOperator* OperatorChainV2::createMainOperatorAndCollector(
 
 static TypeSerializer* tryCreateRowDataSerializerFromJson(const nlohmann::json& description)
 {
-    // Helper: try to build keyTypeNames from (keyFieldName, typeFieldName)
-    auto tryBuild = [&](const char* keyField, const char* typeField) -> TypeSerializer* {
+    // Helper: try to build keyTypeNames from (keyFieldName, typeFieldName). When
+    // preferredTypeField is present it wins, because Flink derives the key serializer from the
+    // input RowType (including CHAR length and NOT NULL); the plain input type strings omit those.
+    auto tryBuild = [&](const char* keyField, const char* typeField,
+                        const char* preferredTypeField) -> TypeSerializer* {
         if (!description.contains(keyField)) return nullptr;
-        if (!description.contains(typeField) || description[typeField].empty()) return nullptr;
+        const char* selectedTypeField = typeField;
+        if (preferredTypeField != nullptr && description.contains(preferredTypeField) &&
+            description[preferredTypeField].is_array() && !description[preferredTypeField].empty()) {
+            selectedTypeField = preferredTypeField;
+        }
+        if (!description.contains(selectedTypeField) || description[selectedTypeField].empty()) return nullptr;
 
         std::vector<int32_t> keyIndices;
         if (!description[keyField].empty()) {
             keyIndices = description[keyField].get<std::vector<int32_t>>();
         }
 
-        auto typeNames = description[typeField].get<std::vector<std::string>>();
+        auto typeNames = description[selectedTypeField].get<std::vector<std::string>>();
         std::vector<std::string> keyTypeNames;
         keyTypeNames.reserve(keyIndices.size());
         for (int32_t idx : keyIndices) {
@@ -485,19 +493,20 @@ static TypeSerializer* tryCreateRowDataSerializerFromJson(const nlohmann::json& 
     TypeSerializer* ser = nullptr;
 
     // grouping + inputTypes (Agg/Dedup/Rank)
-    ser = tryBuild("grouping", "inputTypes");
+    ser = tryBuild("grouping", "inputTypes", nullptr);
     if (ser) return ser;
 
     // partitionKey + inputTypes (Rank/Dedup)
-    ser = tryBuild("partitionKey", "inputTypes");
+    ser = tryBuild("partitionKey", "inputTypes", nullptr);
     if (ser) return ser;
 
-    // leftJoinKey + leftInputTypes (StreamingJoin / WindowJoin)
-    ser = tryBuild("leftJoinKey", "leftInputTypes");
+    // leftJoinKey + leftStateTypes (IntervalJoin), falling back to leftInputTypes
+    // (StreamingJoin / WindowJoin)
+    ser = tryBuild("leftJoinKey", "leftInputTypes", "leftStateTypes");
     if (ser) return ser;
 
-    // rightJoinKey + rightInputTypes (StreamingJoin / WindowJoin — fallback)
-    ser = tryBuild("rightJoinKey", "rightInputTypes");
+    // rightJoinKey + rightStateTypes (IntervalJoin), falling back to rightInputTypes
+    ser = tryBuild("rightJoinKey", "rightInputTypes", "rightStateTypes");
     if (ser) return ser;
 
     INFO_RELEASE("OperatorChainV2: tryCreateRowDataSerializerFromJson — no matching keys found");
