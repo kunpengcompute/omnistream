@@ -1,0 +1,95 @@
+name: KaccJson Version Build
+on:
+  workflow_call:
+    inputs:
+      OmniStream_branch:
+        required: false
+        type: string
+      docker_img:
+        required: true
+        type: string
+      module:
+        required: true
+        type: string
+      jdk_version:
+        required: true
+        type: string
+      Product_Version:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      OmniStream_branch:
+        description: '检出构建脚本所在的 OmniStream 分支，默认 master'
+        required: true
+        default: 'master'
+        type: string
+      docker_img:
+        required: true
+        default: 'swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_arm_03'
+        type: string
+      module:
+        required: true
+        default: 'openEuler22.03_JDK17'
+        type: string
+      jdk_version:
+        required: true
+        default: '17'
+        type: string
+      Product_Version:
+        required: true
+        type: string
+        default: '26.3.RC1'
+# oidc-auth 需要平台为本次运行签发 ID Token，必须显式申请该权限
+permissions:
+  repository: read
+  id-token: write
+
+jobs:
+  JOB_Compile:
+    name: KaccJson Build
+    select: selected_by_default
+    runs-on: [self-hosted, openeuler, arm, cpu=16]
+    container:
+      image: ${{ inputs.docker_img }}
+    env:
+      BUILD_SCENARIO: version
+      module: ${{ inputs.module }}
+      jdk_version: ${{ inputs.jdk_version }}
+      OmniStream_branch: ${{ inputs.OmniStream_branch }}
+      kacc_json_branch: master
+      user: ${{ secrets.GITEE_USER }}
+      access: ${{ secrets.GITEE_ACCESS }}
+    steps:
+      - name: checkout_build_scripts
+        uses: checkout
+        with:
+          ref: ${{ inputs.OmniStream_branch }}
+          path: OmniStream       # 脚本以 ${WORKSPACE}/OmniStream 引用源码，目录名需固定
+      - name: build
+        run: |-
+          bash OmniStream/.gitcode/scripts/kacc_json_build.sh package
+      # 分支段、版本段真正的取值来自 build.ini，yaml 表达式看不到，只能让加载器算好后交给下一步。
+      - name: resolve_obs_args
+        id: obs
+        run: |-
+          source OmniStream/.gitcode/scripts/init_env.sh
+          printf 'kacc_json_branch=%s\n' "${kacc_json_branch}" >> "$ATOMGIT_OUTPUT"
+          printf 'Product_Version=%s\n' "${Product_Version}" >> "$ATOMGIT_OUTPUT"
+      # OIDC 三要素来自仓库变量（项目设置 → 流水线 → 变量）：BOOSTKIT_OBS_IAM_ACCOUNT / BOOSTKIT_OBS_OIDC_TRUST / OBS_REGION。
+      # `iam::` 是 URN 的服务段、恒为字面量；issuer 必须是 GitCode Actions 签发 ID Token 的地址。
+      - name: oidc-auth
+        uses: huaweicloud-oidc-auth
+        with:
+          audience: ${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+          region: cn-north-4
+          agency_urn: iam::${{ vars.BOOSTKIT_OBS_IAM_ACCOUNT }}:agency:${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+          provider_urn: iam::${{ vars.BOOSTKIT_OBS_IAM_ACCOUNT }}:oidcProvider:${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+      - name: upload KaccJson artifact
+        id: upload_obs
+        uses: obs-upload
+        with:
+          endpoint: obs.cn-north-4.myhuaweicloud.com
+          bucket: boostkit-bigdata-public
+          artifact-path: output/${{ inputs.module }}/*.zip*
+          object-prefix: buildcache/Kacc_Json/${{ steps.obs.outputs.kacc_json_branch }}/${{ inputs.module }}/latest/

@@ -3,7 +3,7 @@
 build
 cmake[-_]build[-_]*/
 conf/
-3rdparty/
+3rdparty
 .idea
 # Compiled Object files
 *.slo

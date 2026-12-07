@@ -21,6 +21,12 @@ repos:
       - id: detect-private-key       # 检测硬编码的私钥/密钥
       - id: check-json
 
+  # gitleaks：敏感信息/密钥扫描（依赖本机已安装 gitleaks）
+  - repo: https://gitcode.com/GitHub_Trending/gi/gitleaks # 国内网络可使用gitcode镜像仓加速下载
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
 #--------------- C++ 核心检查 ---------------------------------------------
   # clang-format：C/C++ 代码格式化
   - repo: https://gitcode.com/pre-commit-clang/mirrors-clang-format

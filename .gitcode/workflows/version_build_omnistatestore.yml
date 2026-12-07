@@ -1,0 +1,101 @@
+name: OmniStateStore Version Build
+
+on:
+  workflow_call:
+    inputs:
+      OmniStream_branch:
+        required: false
+        type: string
+      docker_img:
+        required: true
+        type: string
+      module:
+        required: true
+        type: string
+      jdk_version:
+        required: true
+        type: string
+      Product_Version:
+        required: true
+        type: string
+      OmniStateStore_branch:
+        required: true
+        type: string
+      OmniStateStore_url:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      OmniStream_branch:
+        description: '检出构建脚本所在的 OmniStream 分支，默认 master'
+        required: true
+        default: 'master'
+        type: string
+      docker_img:
+        required: true
+        default: 'swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_arm_03'
+        type: string
+      module:
+        required: true
+        default: 'openEuler22.03_JDK17'
+        type: string
+      jdk_version:
+        required: true
+        default: '17'
+        type: string
+      Product_Version:
+        required: true
+        type: string
+        default: '26.3.RC1'
+      OmniStateStore_branch:
+        required: true
+        type: string
+        default: 'tag_BeiMing_26.2.RC1.B017'
+      OmniStateStore_url:
+        required: true
+        type: string
+        default: 'https://gitcode.com/openeuler/OmniStateStore.git'
+# oidc-auth 需要平台为本次运行签发 ID Token，必须显式申请该权限
+permissions:
+  repository: read
+  id-token: write
+
+jobs:
+  JOB_Compile:
+    name: OmniStateStore Build
+    select: selected_by_default
+    runs-on: [self-hosted, openeuler, arm, cpu=32]
+    container:
+      image: ${{ inputs.docker_img }}
+    env:
+      BUILD_SCENARIO: version
+      module: ${{ inputs.module }}
+      jdk_version: ${{ inputs.jdk_version }}
+      OmniStream_branch: ${{ inputs.OmniStream_branch }}
+      OmniStateStore_url: https://gitcode.com/openeuler/OmniStateStore.git
+      OmniStateStore_branch: tag_BeiMing_26.2.RC1.B017
+      Product_Version: ${{ inputs.Product_Version }}
+    steps:
+      - name: checkout_build_scripts
+        uses: checkout
+        with:
+          ref: ${{ inputs.OmniStream_branch }}
+          path: OmniStream       # 脚本以 ${WORKSPACE}/OmniStream 引用源码，目录名需固定
+      - name: build
+        run: |-
+          bash OmniStream/.gitcode/scripts/Omnistatestore_build.sh package
+      - name: oidc-auth
+        uses: huaweicloud-oidc-auth
+        with:
+          audience: ${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+          region: cn-north-4
+          agency_urn: iam::${{ vars.BOOSTKIT_OBS_IAM_ACCOUNT }}:agency:${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+          provider_urn: iam::${{ vars.BOOSTKIT_OBS_IAM_ACCOUNT }}:oidcProvider:${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+      - name: upload OmniStateStore artifact
+        id: upload_obs
+        uses: obs-upload
+        with:
+          endpoint: obs.cn-north-4.myhuaweicloud.com
+          bucket: boostkit-bigdata-public
+          artifact-path: output/${{ inputs.module }}/*.zip*
+          object-prefix: buildcache/OmniStateStore/${{ env.OmniStateStore_branch }}/${{ inputs.module }}/latest/

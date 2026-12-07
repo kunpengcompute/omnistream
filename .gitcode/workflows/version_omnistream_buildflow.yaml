@@ -1,0 +1,104 @@
+name: OmniStream Version BuildFlow
+
+permissions:
+  repository: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      OmniStream_branch:
+        description: '默认 master'
+        required: false
+        default: 'master'
+        type: string
+      componentVersion:
+        required: false
+        default: 'Daily26.3.0.B001'
+        type: string
+      Product_Version:
+        required: false
+        default: '26.3.RC1'
+        type: string
+
+env:
+  docker_img_openeuler2203: swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_arm_03
+  docker_img_openeuler2403: swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_24.03_lts_sp3:omnistream_arm_03
+
+stages: # 阶段，不超过16个阶段，不超过256个job
+  stage1:
+    name: 依赖准备
+    select: selected_by_default
+    jobs: # decide 先跑，12 个依赖任务 needs 它；组合没勾选时连 decide 都省不了，因为它同时供 depends_on_* 判定
+      decide:
+        name: 读取依赖开关
+        runs-on: ["ubuntu-latest", "x64", "slim"]
+        outputs:
+          depends_on_kacc_json: ${{ steps.gate.outputs.depends_on_kacc_json }}
+          depends_on_OmniOperator: ${{ steps.gate.outputs.depends_on_OmniOperator }}
+          depends_on_OmniStateStore: ${{ steps.gate.outputs.depends_on_OmniStateStore }}
+        steps:
+          - name: checkout_build_scripts
+            uses: checkout
+            with:
+              ref: ${{ inputs.OmniStream_branch }}
+              path: OmniStream
+          - name: gate
+            id: gate
+            run: |-
+              export BUILD_SCENARIO=version
+              source OmniStream/.gitcode/scripts/init_env.sh
+              for v in "${depends_on_kacc_json}" "${depends_on_OmniOperator}" "${depends_on_OmniStateStore}"; do
+                [ "${v}" = yes ] || [ "${v}" = no ] || { echo "ERROR: depends_on_* 只能是 yes/no，读到的是 '${v}'，请检查 build.ini" >&2; exit 1; }
+              done
+              echo "depends_on_kacc_json=${depends_on_kacc_json}" >> "$ATOMGIT_OUTPUT"
+              echo "depends_on_OmniOperator=${depends_on_OmniOperator}" >> "$ATOMGIT_OUTPUT"
+              echo "depends_on_OmniStateStore=${depends_on_OmniStateStore}" >> "$ATOMGIT_OUTPUT"
+      # 每个本体组合要用到与它同 module 的依赖包，所以依赖任务按 组件×组合 展开
+      Kacc_Json_openEuler2203_JDK17:
+        name: Kacc_Json openEuler22.03 JDK17
+        needs: [ decide ]
+        if: ${{ jobs.decide.outputs.depends_on_kacc_json == 'yes' }}
+        uses: .gitcode/workflows/version_build_kaccjson.yaml
+        with:
+          docker_img: ${{ env.docker_img_openeuler2203 }}
+          module: openEuler22.03_JDK17
+          jdk_version: '17'
+          OmniStream_branch: ${{ inputs.OmniStream_branch }}
+          Product_Version: ${{ inputs.Product_Version }}
+      OmniOperator_openEuler2203_JDK17:
+        name: OmniOperator openEuler22.03 JDK17
+        needs: [ decide ]
+        if: ${{ jobs.decide.outputs.depends_on_OmniOperator == 'yes' }}
+        uses: .gitcode/workflows/version_build_omnioperator.yaml
+        with:
+          docker_img: ${{ env.docker_img_openeuler2203 }}
+          module: openEuler22.03_JDK17
+          jdk_version: '17'
+          Product_Version: ${{ inputs.Product_Version }}
+      OmniStateStore_openEuler2203_JDK17:
+        name: OmniStateStore openEuler22.03 JDK17
+        needs: [ decide ]
+        if: ${{ jobs.decide.outputs.depends_on_OmniStateStore == 'yes' }}
+        uses: .gitcode/workflows/version_build_omnistatestore.yml
+        with:
+          docker_img: ${{ env.docker_img_openeuler2203 }}
+          module: openEuler22.03_JDK17
+          jdk_version: '17'
+          OmniStream_branch: ${{ inputs.OmniStream_branch }}
+          Product_Version: ${{ inputs.Product_Version }}
+  stage2:
+    name: 本体构建
+    select: selected_by_default
+    jobs: # 守卫引用 stage1 decide 的 outputs，needs 必须保留
+      OmniStream_openEuler2203_JDK17:
+        name: OmniStream openEuler22.03 JDK17
+        uses: .gitcode/workflows/version_build_omnistream.yml
+        with:
+          docker_img: ${{ env.docker_img_openeuler2203 }}
+          module: openEuler22.03_JDK17
+          jdk_version: '17'
+          build_mode: package
+          OmniStream_branch: ${{ inputs.OmniStream_branch }}
+          artifact_type: artifact
+          componentVersion: ${{ inputs.componentVersion }}
+          Product_Version: ${{ inputs.Product_Version }}
