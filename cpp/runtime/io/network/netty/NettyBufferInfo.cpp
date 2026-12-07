@@ -34,7 +34,7 @@ NettyBufferInfo::NettyBufferInfo(uint8_t* buffer, int capacity)
 
 NettyBufferInfo::~NettyBufferInfo()
 {
-    // delete [] originalAddress_;
+    // NettyMemorySegment owns its buffer. The raw-buffer constructor borrows the caller's buffer.
 }
 
 uint8_t*& NettyBufferInfo::GetPosition()

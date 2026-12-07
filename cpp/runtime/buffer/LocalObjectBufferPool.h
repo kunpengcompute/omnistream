@@ -150,7 +150,6 @@ private:
 
     bool hasExcessBuffers() override;
     bool isRequestedSizeReached() override;
-    // void onSegmentRecycledToLocal(const std::shared_ptr<Segment>& segment) override;
 
 public:
     // public so a sliced buffer can downcast its recycler and call recycleBytes(). The pool's own

@@ -95,7 +95,6 @@ private:
     std::queue<std::shared_ptr<SerializedBatchInfo>> serializedBatchQueue;
     OutputBufferStatus* outputBufferStatus;
     std::recursive_mutex queueMutex;
-    // std::recursive_mutex nettyMemorySegmentMutex;
     int nextDataAvailable = 0;
 
     std::recursive_mutex fetchingDataMutex;

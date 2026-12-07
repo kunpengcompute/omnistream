@@ -307,7 +307,6 @@ void LocalObjectBufferPool::recycleBytes(int64_t bytes, int channel)
     uint64_t returnedBytes = static_cast<uint64_t>(std::max<int64_t>(0, bytes));
 
     std::shared_ptr<CompletableFuture> toNotify = nullptr;
-    // bool returnToGlobal = false;
     uint64_t memoryToReturn = 0;
     {
         std::lock_guard<std::recursive_mutex> lock(memoryMutex);
@@ -794,7 +793,6 @@ bool LocalObjectBufferPool::chargeMemory(int targetChannel, uint64_t bytes)
             if (requestMemoryFromGlobal(missingBytes)) {
                 availableMemory = 0;
                 usedMemory += bytes;
-                // acquiredFromGlobal = true;
                 allocMemoryStatue = true;
             } else if (!waitingForGlobalMemory_) {
                 // We are allowed to grow from the global pool but it is exhausted, so this
@@ -821,7 +819,6 @@ bool LocalObjectBufferPool::chargeMemory(int targetChannel, uint64_t bytes)
             subpartitionBuffersCount_[targetChannel] += static_cast<int>(bytes);
             if (!subpartitionBuffersBool_[targetChannel] &&
                 subpartitionBuffersCount_[targetChannel] >= maxMemoryPerChannel_) {
-                // channelBecameUnavailable = true;
                 if (targetChannel >= 0) {
                     unavailableSubpartitionsCount_++;
                     subpartitionBuffersBool_[targetChannel] = true;

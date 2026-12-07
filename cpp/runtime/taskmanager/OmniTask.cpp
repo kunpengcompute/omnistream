@@ -179,7 +179,6 @@ OmniTask::~OmniTask()
     if (remoteDataFetcherBridge_ != nullptr) {
         remoteDataFetcherBridge_->ReleaseJavaRemoteDataFetcher();
     }
-    // invokable_.reset();
     // use_count > 1 here means something outside this task still holds the OmniStreamTask, and its
     // record writers / output flusher threads cannot be released.
     INFO_RELEASE(

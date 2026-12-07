@@ -466,14 +466,12 @@ public:
     omnistream::VectorBatch* createOutputBatch(
         std::vector<BinaryRowData*> collectedRows, const std::vector<std::string>& inputTypes)
     {
-        // INFO_RELEASE("Start to createOutputBatch");
         int numColumns = inputTypes.size();
         auto inputRowType = new std::vector<omniruntime::type::DataTypeId>;
         for (const auto& typeStr : inputTypes) {
             inputRowType->push_back(LogicalType::flinkTypeToOmniTypeId(typeStr));
         }
         int numRows = collectedRows.size();
-        // INFO_RELEASE("collectedRows: " << collectedRows.size());
         auto* outputBatch = new omnistream::VectorBatch(numRows);
         for (int colIndex = 0; colIndex < numColumns; ++colIndex) {
             switch (inputRowType->at(colIndex)) {

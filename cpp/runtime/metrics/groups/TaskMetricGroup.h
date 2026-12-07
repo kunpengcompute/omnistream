@@ -46,8 +46,6 @@ public:
     std::shared_ptr<TaskBackendStateMetricGroup> GetTaskBackendStateMetricGroup();
 
 private:
-    // task io metric group
-    // std::unordered_map<std::string, std::shared_ptr<Metric>> taskIOMetricGroup;
     // internal operator io metric group
     std::unordered_map<std::string, std::unordered_map<std::string, std::shared_ptr<Metric>>>
         internalOperatorIOMetricGroup;

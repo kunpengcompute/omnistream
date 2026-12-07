@@ -18,7 +18,6 @@
 #include <unordered_map>
 #include <vector>
 #include <cstring>
-#include <cstring>
 #include <memory>
 #include <arm_sve.h>
 
@@ -788,7 +787,6 @@ void WindowJoinOperator<KeyType>::processElement(
     if (TimeWindowUtil::isWindowFired(windowEndTime, internalTimerService->currentWatermark(), shiftTimeZone)) {
         return;
     }
-    // reuseWindowEndTimes_[i] = windowEndTime;
     auto installInputKey = [&] {
         auto key = inputKey == nullptr ? keySelector->getKey(inputRow.get()) : *inputKey;
         this->setCurrentKey(key);

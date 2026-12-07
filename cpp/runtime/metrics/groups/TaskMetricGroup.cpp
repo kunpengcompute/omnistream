@@ -22,7 +22,6 @@ TaskMetricGroup::~TaskMetricGroup()
 // Add methods to manage task metrics
 void TaskMetricGroup::AddTaskIOMetric(const std::string& metricName, std::shared_ptr<Metric> metric)
 {
-    // taskIOMetricGroup[metricName] = metric;
     taskIOMetricGroup_.AddMetric(metricName, metric);
 }
 
