@@ -10,7 +10,6 @@
 #include <arm_sve.h>
 #include "lower_case_mappings.h"
 
-
 static uint32_t CON[65536];
 
 __attribute__((target("arch=armv8-a"))) static void initTable()
@@ -23,32 +22,29 @@ __attribute__((target("arch=armv8-a"))) static void initTable()
     }
 }
 
-__attribute__((target("arch=armv8-a"))) jint JNI_OnLoad(JavaVM *vm, void *reserved)
+__attribute__((target("arch=armv8-a"))) jint JNI_OnLoad(JavaVM* vm, void* reserved)
 {
     initTable();
     return JNI_VERSION_1_8;
 }
 
-void handle_group(uint16_t *data, int page_index, svbool_t pg, svuint16_t v) {
-    svbool_t start_192 = svcmpge_n_u16(pg, v, (uint16_t) 192);
-    svbool_t end_4301 = svcmple_n_u16(pg, v, (uint16_t) 4301);
+void handle_group(uint16_t* data, int page_index, svbool_t pg, svuint16_t v)
+{
+    svbool_t start_192 = svcmpge_n_u16(pg, v, (uint16_t)192);
+    svbool_t end_4301 = svcmple_n_u16(pg, v, (uint16_t)4301);
     svbool_t lookup_mask = svand_b_z(pg, start_192, end_4301);
 
-
-    svbool_t start_7680 = svcmpge_n_u16(pg, v, (uint16_t) 7680);
-    svbool_t end_11506 = svcmple_n_u16(pg, v, (uint16_t) 11506);
+    svbool_t start_7680 = svcmpge_n_u16(pg, v, (uint16_t)7680);
+    svbool_t end_11506 = svcmple_n_u16(pg, v, (uint16_t)11506);
     lookup_mask = svorr_b_z(pg, lookup_mask, svand_b_z(pg, start_7680, end_11506));
 
-
-    svbool_t start_42560 = svcmpge_n_u16(pg, v, (uint16_t) 42560);
-    svbool_t end_42922 = svcmple_n_u16(pg, v, (uint16_t) 42922);
+    svbool_t start_42560 = svcmpge_n_u16(pg, v, (uint16_t)42560);
+    svbool_t end_42922 = svcmple_n_u16(pg, v, (uint16_t)42922);
     lookup_mask = svorr_b_z(pg, lookup_mask, svand_b_z(pg, start_42560, end_42922));
 
-
-    svbool_t start_65313 = svcmpge_n_u16(pg, v, (uint16_t) 65313);
-    svbool_t end_65338 = svcmple_n_u16(pg, v, (uint16_t) 65338);
+    svbool_t start_65313 = svcmpge_n_u16(pg, v, (uint16_t)65313);
+    svbool_t end_65338 = svcmple_n_u16(pg, v, (uint16_t)65338);
     lookup_mask = svorr_b_z(pg, lookup_mask, svand_b_z(pg, start_65313, end_65338));
-
 
     int count = svcntp_b16(pg, lookup_mask);
     if (count > 0) {
@@ -62,8 +58,8 @@ void handle_group(uint16_t *data, int page_index, svbool_t pg, svuint16_t v) {
     }
 }
 
-void lower_sve_u16(uint16_t *data, int len) {
-
+void lower_sve_u16(uint16_t* data, int len)
+{
     int i = 0;
     int vl = svcnth();
     while (i < len) {
@@ -100,8 +96,8 @@ void lower_sve_u16(uint16_t *data, int len) {
     }
 }
 
-
-void lower_sve_u8(uint8_t *data, int len) {
+void lower_sve_u8(uint8_t* data, int len)
+{
     int i = 0;
     int vl = svcntb();
     while (i < len) {
@@ -135,18 +131,19 @@ void lower_sve_u8(uint8_t *data, int len) {
 
 // 单次 JNI：SVE 扫描 + （必要时）复制小写。
 // status[0]: 0=无大写（Java 零拷贝返回原串）; 1=返回值为小写后的数组; 2=含 JDK 专属字符（Java 回退 JDK）。
-JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper_nativeToLower
-        (JNIEnv *env, jclass cls, jbyteArray value, jbyte coder, jintArray status) {
+JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper_nativeToLower(
+    JNIEnv* env, jclass cls, jbyteArray value, jbyte coder, jintArray status)
+{
     jsize nbytes = env->GetArrayLength(value);
     jboolean isCopy;
-    jbyte *data = env->GetByteArrayElements(value, &isCopy);
+    jbyte* data = env->GetByteArrayElements(value, &isCopy);
     if (data == nullptr) {
         return nullptr;
     }
 
     int st;
     if (coder == 1) {
-        const uint16_t *d = reinterpret_cast<const uint16_t *>(data);
+        const uint16_t* d = reinterpret_cast<const uint16_t*>(data);
         int len = static_cast<int>(nbytes / sizeof(uint16_t));
         bool hasUpper = false;
         bool hasHigh = false; // Any character outside Latin1 requires the JDK mapping.
@@ -171,7 +168,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper
         }
         st = hasHigh ? 2 : (hasUpper ? 1 : 0);
     } else {
-        const uint8_t *d = reinterpret_cast<const uint8_t *>(data);
+        const uint8_t* d = reinterpret_cast<const uint8_t*>(data);
         bool hasUpper = false;
         int vl = svcntb();
         for (int i = 0; i < nbytes; i += vl) {
@@ -203,7 +200,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper
         env->ReleaseByteArrayElements(value, data, JNI_ABORT);
         return nullptr;
     }
-    jbyte *o = static_cast<jbyte *>(env->GetPrimitiveArrayCritical(lowered, nullptr));
+    jbyte* o = static_cast<jbyte*>(env->GetPrimitiveArrayCritical(lowered, nullptr));
     if (o == nullptr) {
         env->DeleteLocalRef(lowered);
         env->ReleaseByteArrayElements(value, data, JNI_ABORT);
@@ -211,9 +208,9 @@ JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper
     }
     memcpy(o, data, static_cast<size_t>(nbytes));
     if (coder == 1) {
-        lower_sve_u16(reinterpret_cast<uint16_t *>(o), static_cast<int>(nbytes / sizeof(uint16_t)));
+        lower_sve_u16(reinterpret_cast<uint16_t*>(o), static_cast<int>(nbytes / sizeof(uint16_t)));
     } else {
-        lower_sve_u8(reinterpret_cast<uint8_t *>(o), nbytes);
+        lower_sve_u8(reinterpret_cast<uint8_t*>(o), nbytes);
     }
     env->ReleasePrimitiveArrayCritical(lowered, o, 0);
     env->ReleaseByteArrayElements(value, data, JNI_ABORT);

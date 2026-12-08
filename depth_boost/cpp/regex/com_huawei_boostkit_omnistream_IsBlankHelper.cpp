@@ -13,7 +13,9 @@ extern "C" {
 //            0x205F (MED MATH SPACE), 0x3000 (IDEOGRAPHIC SPACE)
 // Note: 0x00A0 (NBSP), 0x2007 (FIGURE SPACE), and 0x202F (NARROW NBSP) are NOT
 // isWhitespace per Java 17. We exclude them.
-static const struct { uint16_t lo, hi; } UNICODE_WS[] = {
+static const struct {
+    uint16_t lo, hi;
+} UNICODE_WS[] = {
     {0x0009, 0x000D},
     {0x001C, 0x001F},
     {0x0020, 0x0020},
@@ -26,7 +28,8 @@ static const struct { uint16_t lo, hi; } UNICODE_WS[] = {
 };
 static const int N_WS = sizeof(UNICODE_WS) / sizeof(UNICODE_WS[0]);
 
-static inline bool is_uni_ws(uint16_t c) {
+static inline bool is_uni_ws(uint16_t c)
+{
     // Ranges are sorted ascending; linear scan with early-exit.
     // Stop at the first matching range or the next range above the character.
     for (int k = 0; k < N_WS; k++) {
@@ -37,7 +40,8 @@ static inline bool is_uni_ws(uint16_t c) {
 }
 
 // UTF-16 isBlank check (JDK 9+ coder=1) or JDK 8 char[] path
-static jboolean isBlank_utf16(const uint8_t* bytes, size_t nbytes) {
+static jboolean isBlank_utf16(const uint8_t* bytes, size_t nbytes)
+{
     size_t nchars = nbytes / 2;
     const uint16_t* chars = reinterpret_cast<const uint16_t*>(bytes);
     size_t i = 0;
@@ -79,7 +83,8 @@ static jboolean isBlank_utf16(const uint8_t* bytes, size_t nbytes) {
 
 // Latin1 isBlank check (JDK 9+ coder=0). Only ASCII whitespace exists in Latin1 (0-255),
 // no Unicode chars to worry about.
-static jboolean isBlank_latin1(const uint8_t* bytes, size_t nbytes) {
+static jboolean isBlank_latin1(const uint8_t* bytes, size_t nbytes)
+{
     size_t i = 0;
     int vl = svcntb();
     while (i + vl <= nbytes) {
@@ -111,8 +116,9 @@ static jboolean isBlank_latin1(const uint8_t* bytes, size_t nbytes) {
     return JNI_TRUE;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_huawei_boostkit_omnistream_IsBlankHelper_nativeIsBlank(JNIEnv* env, jclass cls, jbyteArray value, jbyte coder) {
+JNIEXPORT jboolean JNICALL Java_com_huawei_boostkit_omnistream_IsBlankHelper_nativeIsBlank(
+    JNIEnv* env, jclass cls, jbyteArray value, jbyte coder)
+{
     if (!value) return JNI_TRUE;
     jsize nbytes = env->GetArrayLength(value);
     if (nbytes == 0) return JNI_TRUE;
@@ -128,18 +134,17 @@ Java_com_huawei_boostkit_omnistream_IsBlankHelper_nativeIsBlank(JNIEnv* env, jcl
     return result;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_huawei_boostkit_omnistream_IsBlankHelper_nativeIsBlankChars(JNIEnv* env, jclass cls, jcharArray value) {
+JNIEXPORT jboolean JNICALL Java_com_huawei_boostkit_omnistream_IsBlankHelper_nativeIsBlankChars(
+    JNIEnv* env, jclass cls, jcharArray value)
+{
     if (!value) return JNI_TRUE;
     jsize nchars = env->GetArrayLength(value);
     if (nchars == 0) return JNI_TRUE;
     jchar* data = static_cast<jchar*>(env->GetPrimitiveArrayCritical(value, NULL));
     if (!data) return JNI_TRUE;
-    jboolean result = isBlank_utf16(
-            reinterpret_cast<const uint8_t*>(data),
-            static_cast<size_t>(nchars) * sizeof(jchar));
+    jboolean result =
+        isBlank_utf16(reinterpret_cast<const uint8_t*>(data), static_cast<size_t>(nchars) * sizeof(jchar));
     env->ReleasePrimitiveArrayCritical(value, data, JNI_ABORT);
     return result;
 }
-
 }

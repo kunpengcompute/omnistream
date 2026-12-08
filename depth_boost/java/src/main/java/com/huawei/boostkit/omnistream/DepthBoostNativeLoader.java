@@ -4,6 +4,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
@@ -42,9 +43,18 @@ public final class DepthBoostNativeLoader {
                 }
 
                 String tmpDir = System.getProperty("agent.native.tmpdir");
-                Path directory = (tmpDir == null || tmpDir.trim().isEmpty())
-                        ? Files.createTempDirectory("depth-boost-")
-                        : Files.createTempDirectory(Paths.get(tmpDir.trim()), "depth-boost-");
+                Path directory;
+                if (tmpDir == null || tmpDir.trim().isEmpty()) {
+                    directory = Files.createTempDirectory("depth-boost-");
+                } else {
+                    final Path baseDir;
+                    try {
+                        baseDir = Paths.get(tmpDir.trim());
+                    } catch (InvalidPathException e) {
+                        throw new IOException("Invalid agent.native.tmpdir: " + tmpDir, e);
+                    }
+                    directory = Files.createTempDirectory(baseDir, "depth-boost-");
+                }
                 Path library = directory.resolve(LIBRARY_FILE).toAbsolutePath();
                 try {
                     Files.copy(resource, library, StandardCopyOption.REPLACE_EXISTING);
