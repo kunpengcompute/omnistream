@@ -42,7 +42,27 @@ JNIEXPORT void JNICALL Java_com_huawei_omniruntime_flink_TNELLibrary_initialize(
 JNIEXPORT void JNICALL Java_org_apache_flink_runtime_taskexecutor_TaskManagerRunner_initTMConfiguration(
     JNIEnv* env, jclass, jstring configStr)
 {
+    if (configStr == nullptr) {
+        return;
+    }
     const char* cStrCon = (env)->GetStringUTFChars(configStr, 0);
-    nlohmann::json config = nlohmann::json::parse(cStrCon);
+    if (cStrCon == nullptr) {
+        return;
+    }
+    struct JniUtfCharsGuard {
+        JNIEnv* env;
+        jstring jstr;
+        const char* chars;
+        ~JniUtfCharsGuard()
+        {
+            if (chars != nullptr) {
+                env->ReleaseStringUTFChars(jstr, chars);
+            }
+        }
+    } guard{env, configStr, cStrCon};
+    std::string configJsonStr(cStrCon);
+    (env)->ReleaseStringUTFChars(configStr, cStrCon);
+    guard.chars = nullptr;
+    nlohmann::json config = nlohmann::json::parse(configJsonStr);
     Configuration::TM_CONFIG->setConfiguration(config);
 }

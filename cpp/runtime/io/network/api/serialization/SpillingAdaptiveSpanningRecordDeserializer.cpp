@@ -11,6 +11,7 @@
  */
 
 #include <iostream>
+#include <stdexcept>
 #include "core/include/common.h"
 #include "SpillingAdaptiveSpanningRecordDeserializer.h"
 namespace omnistream::datastream {
@@ -63,6 +64,9 @@ DeserializationResult& SpillingAdaptiveSpanningRecordDeserializer::readNonSpanni
     LOG(">>>>>>>>>>");
 
     int recordLen = nonSpanningWrapper->readInt();
+    if (recordLen < 0) {
+        throw std::invalid_argument("Invalid record length: " + std::to_string(recordLen));
+    }
 #ifdef DEBUG
     LOG(" After nonSpanningWrapper->readInt (recordLen): " + std::to_string(recordLen));
 #endif

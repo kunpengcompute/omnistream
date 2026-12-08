@@ -12,10 +12,12 @@
 
 #include <gtest/gtest.h>
 #include "runtime/io/network/api/serialization/NonSpanningWrapper.h"
+#include "runtime/io/network/api/serialization/SpillingAdaptiveSpanningRecordDeserializer.h"
 #include "runtime/plugable/SerializationDelegate.h"
 #include "core/utils/utils.h"
 #include <cstdint>
 #include <cstring>
+#include <vector>
 
 using namespace std;
 
@@ -98,6 +100,7 @@ TEST(NonSpanningWrapperTest, CanReadRecord)
     EXPECT_TRUE(wrapper.canReadRecord(5));
     EXPECT_TRUE(wrapper.canReadRecord(10));
     EXPECT_FALSE(wrapper.canReadRecord(11));
+    EXPECT_FALSE(wrapper.canReadRecord(-1));
 }
 
 TEST(NonSpanningWrapperTest, TransferTo_Valid)
@@ -172,4 +175,85 @@ TEST(NonSpanningWrapperTest, ReadFully_Valid)
     uint8_t b[5];
     wrapper.readFully(b, 5, 0, 5);
     EXPECT_EQ(memcmp(b, buffer, 5), 0);
+}
+
+namespace {
+class FixedBytesRecord : public IOReadableWritable {
+public:
+    explicit FixedBytesRecord(size_t expectedSize) : expectedSize_(expectedSize)
+    {
+    }
+
+    void write(DataOutputSerializer&) override
+    {
+    }
+
+    void read(DataInputView& in) override
+    {
+        bytes_.resize(expectedSize_);
+        if (expectedSize_ > 0) {
+            in.readFully(bytes_.data(), static_cast<int>(expectedSize_), 0, static_cast<int>(expectedSize_));
+        }
+    }
+
+    const std::vector<uint8_t>& bytes() const
+    {
+        return bytes_;
+    }
+
+private:
+    size_t expectedSize_;
+    std::vector<uint8_t> bytes_;
+};
+} // namespace
+
+TEST(NonSpanningWrapperTest, SpillingDeserializer_FullVsFragmentedAndMultiResize)
+{
+    constexpr int payloadSize = 3000;
+    std::vector<uint8_t> framed(4 + payloadSize);
+    framed[0] = 0x00;
+    framed[1] = 0x00;
+    framed[2] = static_cast<uint8_t>((payloadSize >> 8) & 0xFF);
+    framed[3] = static_cast<uint8_t>(payloadSize & 0xFF);
+    for (int i = 0; i < payloadSize; ++i) {
+        framed[4 + i] = static_cast<uint8_t>((i * 31 + 7) & 0xFF);
+    }
+
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer fullDeserializer;
+    FixedBytesRecord fullRecord(payloadSize);
+    fullDeserializer.setNextBuffer(framed.data(), static_cast<int>(framed.size()));
+    auto& fullRes = fullDeserializer.getNextRecord(fullRecord);
+    ASSERT_TRUE(fullRes.isFullRecord());
+
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer fragDeserializer;
+    FixedBytesRecord fragRecord(payloadSize);
+    const int chunks[] = {2, 2, 600, 1500, 900};
+    int offset = 0;
+    for (size_t i = 0; i < sizeof(chunks) / sizeof(chunks[0]); ++i) {
+        fragDeserializer.setNextBuffer(framed.data() + offset, chunks[i]);
+        offset += chunks[i];
+        auto& res = fragDeserializer.getNextRecord(fragRecord);
+        if (i + 1 < sizeof(chunks) / sizeof(chunks[0])) {
+            EXPECT_FALSE(res.isFullRecord());
+        } else {
+            ASSERT_TRUE(res.isFullRecord());
+        }
+    }
+
+    EXPECT_EQ(fullRecord.bytes(), fragRecord.bytes());
+    EXPECT_EQ(memcmp(fragRecord.bytes().data(), framed.data() + 4, payloadSize), 0);
+}
+
+TEST(NonSpanningWrapperTest, SpillingDeserializer_RejectsNegativeRecordLength)
+{
+    FixedBytesRecord target(0);
+    const uint8_t negSingleBuf[] = {0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02};
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer nonSpanningDeserializer;
+    nonSpanningDeserializer.setNextBuffer(negSingleBuf, sizeof(negSingleBuf));
+    EXPECT_THROW(nonSpanningDeserializer.getNextRecord(target), std::invalid_argument);
+
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer spanningDeserializer;
+    spanningDeserializer.setNextBuffer(negSingleBuf, 2);
+    EXPECT_FALSE(spanningDeserializer.getNextRecord(target).isFullRecord());
+    EXPECT_THROW(spanningDeserializer.setNextBuffer(negSingleBuf + 2, 4), std::invalid_argument);
 }

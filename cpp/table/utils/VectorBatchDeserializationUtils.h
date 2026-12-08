@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <sstream>
 
 #include "OmniOperatorJIT/core/src/type/data_type.h"
@@ -59,7 +60,7 @@ public:
         memcpy_s(&rowCnt, sizeof(rowCnt), buffer, sizeof(rowCnt));
         buffer += sizeof(rowCnt);
 
-        VectorBatch* batch = new VectorBatch(rowCnt);
+        auto batch = std::make_unique<VectorBatch>(rowCnt);
 
         memcpy_s(batch->getTimestamps(), sizeof(int64_t) * rowCnt, buffer, sizeof(int64_t) * rowCnt);
         buffer += sizeof(int64_t) * rowCnt;
@@ -99,7 +100,7 @@ public:
         }
         LOG("----deserializeVectorBatch END:: " << reinterpret_cast<long>(buffer));
 
-        return batch;
+        return batch.release();
     }
 
     static BaseVector* deserializePrimitiveVector(int32_t vectorSize, uint8_t*& buffer, DataTypeId dataType)

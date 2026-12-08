@@ -126,7 +126,7 @@ public:
         // 读取列表大小
         int dataSize = in.readInt();
 
-        std::vector<T>* data = new std::vector<T>();
+        auto data = std::make_unique<std::vector<T>>();
         data->reserve(dataSize);
 
         for (int ignored = 0; ignored < dataSize; ++ignored) {
@@ -138,10 +138,13 @@ public:
             in.readFully(datum.data(), datumSize, 0, datumSize);
 
             // 反序列化元素
-            T* element = serializer.deserialize(serializerVersion, datum);
+            std::unique_ptr<T> element(serializer.deserialize(serializerVersion, datum));
+            if (element == nullptr) {
+                throw std::runtime_error("SimpleVersionedSerializer::deserialize returned null element");
+            }
             data->push_back(std::move(*element));
         }
-        return data;
+        return data.release();
     }
 };
 

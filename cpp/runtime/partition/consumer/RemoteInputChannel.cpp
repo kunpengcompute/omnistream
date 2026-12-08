@@ -283,7 +283,17 @@ std::shared_ptr<ObjectSegment> RemoteInputChannel::DoDataDeserializationResult(u
             }
             case StreamElementTag::VECTOR_BATCH: {
                 LOG("RemoteInputChannel::DoDataDeserializationResult:: deserialize VECTOR_BATCH ");
-                VectorBatch* vb = VectorBatchDeserializationUtils::deserializeVectorBatch(buffer);
+                if (end - buffer < static_cast<ptrdiff_t>(3 * sizeof(int32_t))) {
+                    throw std::invalid_argument("Truncated SQL VectorBatch header");
+                }
+                int32_t batchSize = 0;
+                if (memcpy_s(&batchSize, sizeof(batchSize), buffer, sizeof(batchSize)) != EOK ||
+                    batchSize <= static_cast<int32_t>(sizeof(int8_t)) ||
+                    static_cast<size_t>(batchSize) - sizeof(int8_t) > static_cast<size_t>(end - buffer)) {
+                    throw std::invalid_argument("Invalid SQL VectorBatch size");
+                }
+                const size_t elementPayloadSize = static_cast<size_t>(batchSize) - sizeof(int8_t);
+                VectorBatch* vb = VectorBatchDeserializationUtils::deserializeVectorBatch(buffer, elementPayloadSize);
                 StreamRecord* streamRecord = new StreamRecord(vb);
                 objectSegment->putObject(i, streamRecord);
                 break;

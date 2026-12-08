@@ -16,6 +16,8 @@
 #include <string.h>
 #include <utility>
 #include "OmniOperatorJIT/core/test/util/test_util.h"
+#include "partition/consumer/RemoteInputChannel.h"
+#include "streaming/runtime/streamrecord/StreamRecord.h"
 #include "table/utils/VectorBatchSerializationUtils.h"
 #include "table/utils/VectorBatchDeserializationUtils.h"
 
@@ -1059,4 +1061,79 @@ TEST(VectorBatchTest, VectorBatchSerializationTestLongStaysLong)
     delete[] originalBuffer;
     delete deserializedVectorBatch;
     delete longVector;
+}
+
+TEST(VectorBatchTest, RemoteInputChannelRejectsTruncatedAndInvalidBatchSize)
+{
+    uint8_t truncatedTagOnly[5] = {0};
+    int32_t elementNum = 1;
+    memcpy(truncatedTagOnly, &elementNum, sizeof(elementNum));
+    truncatedTagOnly[4] = static_cast<uint8_t>(StreamElementTag::VECTOR_BATCH);
+    uint8_t* ptr1 = truncatedTagOnly;
+    EXPECT_THROW(
+        RemoteInputChannel::DoDataDeserializationResult(ptr1, sizeof(truncatedTagOnly)), std::invalid_argument);
+
+    uint8_t oversizeDeclared[17] = {0};
+    memcpy(oversizeDeclared, &elementNum, sizeof(elementNum));
+    oversizeDeclared[4] = static_cast<uint8_t>(StreamElementTag::VECTOR_BATCH);
+    int32_t invalidBatchSize = 64;
+    memcpy(oversizeDeclared + 5, &invalidBatchSize, sizeof(invalidBatchSize));
+    uint8_t* ptr2 = oversizeDeclared;
+    EXPECT_THROW(
+        RemoteInputChannel::DoDataDeserializationResult(ptr2, sizeof(oversizeDeclared)), std::invalid_argument);
+}
+
+TEST(VectorBatchTest, RemoteInputChannelDeserializesMultipleVectorBatches)
+{
+    constexpr int32_t rowCnt = 2;
+    omnistream::VectorBatch batch1(rowCnt);
+    auto* vec1 = new omniruntime::vec::Vector<int64_t>(rowCnt);
+    vec1->SetValue(0, 11);
+    vec1->SetValue(1, 22);
+    batch1.Append(vec1);
+
+    omnistream::VectorBatch batch2(rowCnt);
+    auto* vec2 = new omniruntime::vec::Vector<int64_t>(rowCnt);
+    vec2->SetValue(0, 33);
+    vec2->SetValue(1, 44);
+    batch2.Append(vec2);
+
+    const int32_t size1 = VectorBatchSerializationUtils::calculateVectorBatchSerializableSize(&batch1);
+    const int32_t size2 = VectorBatchSerializationUtils::calculateVectorBatchSerializableSize(&batch2);
+    const int32_t totalLen = static_cast<int32_t>(sizeof(int32_t)) + size1 + size2;
+    std::vector<uint8_t> packet(static_cast<size_t>(totalLen));
+    int32_t elementNum = 2;
+    memcpy(packet.data(), &elementNum, sizeof(elementNum));
+    uint8_t* writePtr = packet.data() + sizeof(int32_t);
+    VectorBatchSerializationUtils::serializeVectorBatch(&batch1, size1, writePtr);
+    uint8_t* writePtr2 = packet.data() + sizeof(int32_t) + size1;
+    VectorBatchSerializationUtils::serializeVectorBatch(&batch2, size2, writePtr2);
+
+    uint8_t* readPtr = packet.data();
+    auto segment = RemoteInputChannel::DoDataDeserializationResult(readPtr, totalLen);
+    ASSERT_NE(segment, nullptr);
+    ASSERT_EQ(segment->getSize(), 2);
+    EXPECT_EQ(readPtr, packet.data() + packet.size());
+
+    auto* rec1 = dynamic_cast<StreamRecord*>(segment->getObject(0));
+    auto* rec2 = dynamic_cast<StreamRecord*>(segment->getObject(1));
+    ASSERT_NE(rec1, nullptr);
+    ASSERT_NE(rec2, nullptr);
+    auto* outBatch1 = static_cast<omnistream::VectorBatch*>(rec1->getValue());
+    auto* outBatch2 = static_cast<omnistream::VectorBatch*>(rec2->getValue());
+    ASSERT_NE(outBatch1, nullptr);
+    ASSERT_NE(outBatch2, nullptr);
+    EXPECT_EQ(reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(outBatch1->Get(0))->GetValue(0), 11);
+    EXPECT_EQ(reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(outBatch2->Get(0))->GetValue(1), 44);
+
+    batch1.ClearVectors();
+    batch2.ClearVectors();
+    outBatch1->FreeAllVectors();
+    outBatch2->FreeAllVectors();
+    delete outBatch1;
+    delete outBatch2;
+    delete rec1;
+    delete rec2;
+    delete vec1;
+    delete vec2;
 }
