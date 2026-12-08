@@ -578,6 +578,25 @@ private:
                         stateTablePtr);
                     table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
                 }
+            } else if (mapKeyId == BackendDataType::ROW_BK && mapValId == BackendDataType::ROW_INT_PAIR_BK) {
+                // UpdatableTopNFunction "data-state-with-update":
+                // MapState<rowKey RowData*, Tuple2-equivalent RowDataIntPair*>.
+                // Heap snapshots write one entry per map key (per-entry format), exactly
+                // like RocksDB, so read [null_bool][mapValue] directly.
+                using UK = RowData*;
+                using UV = RowDataIntPair*;
+                auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<UK, UV>*>*>(
+                    stateTablePtr);
+                const bool isNull = valInput.readBoolean();
+                void* rawUk = mapKeySer->deserialize(keyInput);
+                UK uk = static_cast<RowData*>(rawUk)->copy();
+                UV uv = isNull ? nullptr : static_cast<UV>(mapValSer->deserialize(valInput));
+                auto* map = table->get(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs));
+                if (map == nullptr) {
+                    map = new emhash7::HashMap<UK, UV>();
+                    table->put(*static_cast<K*>(rawKey), keyGroupId, *static_cast<VoidNamespace*>(rawNs), map);
+                }
+                (*map)[uk] = uv;
             } else {
                 ERROR_RELEASE(
                     "HeapRestoreOperation: unsupported MAP restore type key=" << mapKeyId << " value=" << mapValId);

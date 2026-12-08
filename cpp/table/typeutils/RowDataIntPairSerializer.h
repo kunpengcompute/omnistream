@@ -12,10 +12,18 @@
 #ifndef OMNISTREAM_ROWDATAINTPAIRSERIALIZER_H
 #define OMNISTREAM_ROWDATAINTPAIRSERIALIZER_H
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "core/memory/DataOutputSerializer.h"
+#include "core/typeutils/LongSerializer.h"
+#include "core/typeutils/SerializerJsonInfo.h"
 #include "core/typeutils/TypeSerializerSingleton.h"
 #include "table/data/binary/BinaryRowData.h"
 #include "table/typeutils/BinaryRowDataSerializer.h"
+#include "table/typeutils/RowDataSerializer.h"
+#include "table/types/logical/RowType.h"
 
 // Value of UpdatableTopNFunction's "data-state-with-update" MapState
 // (Flink: MapState<rowKey RowData, Tuple2<RowData, Integer>> where the
@@ -40,6 +48,23 @@ public:
     explicit RowDataIntPairSerializer(int numFields)
         : rowSerializer_(numFields), numFields_(numFields)
     {
+    }
+
+    // The field type names are the full input row logical types. They are only
+    // used to expose Flink-compatible metadata (toJson), so that the persisted
+    // value serializer is byte/metadata-identical to Flink's
+    // TupleSerializer<Tuple2<RowData, Integer>>.
+    RowDataIntPairSerializer(int numFields, std::vector<std::string> fieldTypeNames)
+        : rowSerializer_(numFields), numFields_(numFields)
+    {
+        omnistream::RowType rowType(false, fieldTypeNames);
+        metaRowSerializer_ = new RowDataSerializer(&rowType);
+    }
+
+    ~RowDataIntPairSerializer() override
+    {
+        delete metaRowSerializer_;
+        metaRowSerializer_ = nullptr;
     }
 
     // Returns a newly allocated RowDataIntPair* the caller owns.
@@ -82,11 +107,36 @@ public:
         return BackendDataType::ROW_INT_PAIR_BK;
     }
 
+    // Emits the metadata of Flink's TupleTypeInfo<Tuple2<RowData, Integer>> so a
+    // checkpoint/savepoint written by this operator carries the standard Flink
+    // TupleSerializer schema (field0 = RowDataSerializer(inputRowType),
+    // field1 = IntSerializer). The physical value bytes already match Flink's
+    // TupleSerializer. A state-name anchored bridge in the restore path maps this
+    // back to ROW_INT_PAIR_BK (see OmniTaskBridgeImpl2::convertResult).
+    std::string toJson() override
+    {
+        nlohmann::json jsonObj;
+        jsonObj["type"] = static_cast<int>(SerializerType::TUPLE);
+        jsonObj["element_type"] = std::string("org.apache.flink.api.java.tuple.Tuple2");
+        nlohmann::json fieldArr = nlohmann::json::array();
+        if (metaRowSerializer_ != nullptr) {
+            fieldArr.push_back(metaRowSerializer_->toJson());
+        }
+        IntSerializer intSerializer;
+        fieldArr.push_back(intSerializer.toJson());
+        jsonObj["fieldSerializers"] = fieldArr;
+        return jsonObj.dump();
+    }
+
 private:
-    static constexpr int MAX_ROW_BYTES = 2048;
+    // Safety upper bound for a single serialized row. Flink itself has no such
+    // limit; keep it large enough for any realistic row while still rejecting
+    // corrupt/malicious lengths.
+    static constexpr int MAX_ROW_BYTES = 64 * 1024 * 1024;
 
     BinaryRowDataSerializer rowSerializer_;
     int numFields_;
+    RowDataSerializer* metaRowSerializer_ = nullptr;
 };
 
 #endif // OMNISTREAM_ROWDATAINTPAIRSERIALIZER_H

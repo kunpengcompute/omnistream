@@ -124,7 +124,8 @@ public:
         omnistream::RowType rowKeyType(false, rowKeyTypeNames);
         omnistream::RowType inputType(false, *this->inputTypeNames);
         auto* rowKeySer = new RowDataSerializer(&rowKeyType);
-        auto* valueSer = new RowDataIntPairSerializer(static_cast<int>(this->inputRowType->size()));
+        auto* valueSer = new RowDataIntPairSerializer(
+            static_cast<int>(this->inputRowType->size()), *this->inputTypeNames);
         auto* desc = new MapStateDescriptor<RowData*, RowDataIntPair*>(
             "data-state-with-update", rowKeySer, valueSer);
         desc->setKeyValueBackendTypeId(BackendDataType::ROW_BK, BackendDataType::ROW_INT_PAIR_BK);

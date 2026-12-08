@@ -33,10 +33,11 @@
  *  - invalid variable rank-end column type and missing primaryKeys errors.
  *
  * Known gaps (not covered by this UT; tracked separately):
- *  - HEAP native checkpoint save/restore has no ROW_INT_PAIR_BK dispatch, so the
- *    operator state is skipped on snapshot and cannot be restored on HEAP;
  *  - Flink savepoint interop has no UpdatableTopNSavepointAdaptor (the factory
- *    marks it unsupported); BSS GetMapState rejects ROW_INT_PAIR_BK;
+ *    marks it unsupported). The serializer metadata is now Flink-compatible
+ *    (TupleSerializer<Tuple2<RowData,Integer>>) and HEAP/RocksDB persist the
+ *    ROW_INT_PAIR_BK state, so only the savepoint data-file adaptor is missing;
+ *  - the BSS backend explicitly rejects ROW_INT_PAIR_BK;
  *  - state TTL / LRU expiry and DECIMAL output are not supported natively;
  *  - testConstantRankRangeWithoutOffset restore half stays out of scope.
  *  - RANK / DENSE_RANK and ConstantRankRangeWithoutEnd do not apply (native config
@@ -847,6 +848,27 @@ TEST(UpdatableTopNFunctionTest, MissingPrimaryKeysThrows)
             (void)func;
         },
         std::runtime_error);
+}
+
+// Native: the persisted value serializer must advertise the exact schema of
+// Flink's TupleTypeInfo<Tuple2<RowData, Integer>> so checkpoint/savepoint
+// metadata stays Flink-compatible: TUPLE(13) with two field serializers
+// [RowDataSerializer(ROW=15), IntSerializer(INT=4)].
+TEST(UpdatableTopNFunctionTest, ValueSerializerMetadataMatchesFlinkTuple)
+{
+    RowDataIntPairSerializer serializer(
+        3, std::vector<std::string>{"VARCHAR(2147483647)", "BIGINT", "INT"});
+    nlohmann::json json = nlohmann::json::parse(serializer.toJson());
+    ASSERT_TRUE(json.contains("type"));
+    EXPECT_EQ(json.at("type").get<int>(), static_cast<int>(SerializerType::TUPLE));
+    ASSERT_TRUE(json.contains("fieldSerializers"));
+    ASSERT_EQ(json.at("fieldSerializers").size(), 2u);
+
+    nlohmann::json rowField = nlohmann::json::parse(json.at("fieldSerializers").at(0).get<std::string>());
+    EXPECT_EQ(rowField.at("type").get<int>(), static_cast<int>(SerializerType::ROW));
+
+    nlohmann::json rankField = nlohmann::json::parse(json.at("fieldSerializers").at(1).get<std::string>());
+    EXPECT_EQ(rankField.at("type").get<int>(), static_cast<int>(SerializerType::INT));
 }
 
 } // namespace

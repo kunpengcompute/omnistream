@@ -674,6 +674,12 @@ uintptr_t BssKeyedStateBackend<K>::GetMapState(TypeSerializer* namespaceSerializ
     } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_LIST_BK) {
         return (uintptr_t)createOrUpdateInternalMapState<VoidNamespace, RowData*, std::vector<RowData*>*>(
             namespaceSerializer, stateDesc);
+    } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
+        // UpdatableTopNFunction's "data-state-with-update" is not supported by the
+        // BSS backend. Fail fast instead of silently mishandling the state.
+        bss_adapter::ThrowWithLog<std::logic_error>(
+            "OmniStateStore (BSS) does not support UpdatableTopN MapState (ROW_BK/ROW_INT_PAIR_BK); "
+            "use HashMapStateBackend or RocksDB.");
     }
     bss_adapter::ThrowWithLog<std::logic_error>(
         "OmniStateStore does not support MapState key/value backend types " + std::to_string(static_cast<int>(keyId)) +
