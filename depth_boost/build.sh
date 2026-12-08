@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if [[ ${1:-} == --help ]]; then
     echo "Usage: bash $0 [Maven options]"
     echo "Environment: JAVA_HOME, MVN (default mvn), JOBS (default 4)"
-    echo "Builds and checks a Linux AArch64 Agent JAR with both native libraries."
+    echo "Builds and checks a Linux AArch64 JAR with the bundled native library."
     exit 0
 fi
 if [[ $(uname -s) != Linux || $(uname -m) != aarch64 ]]; then
@@ -43,8 +43,7 @@ headers="$root/java/target/headers"
 cmake -S "$root/cpp" -B "$root/build/native" -DCMAKE_BUILD_TYPE=Release \
     -DJNI_HEADERS_DIR="$headers"
 cmake --build "$root/build/native" --parallel "$jobs"
-regex="$root/build/native/libregex.so"
-stringvalue="$root/build/native/libflink_stringvalue_sve.so"
+native_lib="$root/build/native/libboostkit-omnistream-depth-boost.so"
 
 # Check the Java-declared JNI contract against the actual shared library exports.
 check_jni_exports() {
@@ -59,15 +58,11 @@ check_jni_exports() {
         }
     done < <(sed -n 's/^JNIEXPORT.*JNICALL \(Java_[^( ]*\).*/\1/p' "$@")
 }
-check_jni_exports "$regex" "$root/build/native-exports.txt" \
+check_jni_exports "$native_lib" "$root/build/native-exports.txt" \
     "$headers/com_huawei_boostkit_omnistream_IsBlankHelper.h" \
-    "$headers/com_huawei_boostkit_omnistream_LowerCaseHelper.h"
-check_jni_exports "$stringvalue" "$root/build/stringvalue-exports.txt" \
+    "$headers/com_huawei_boostkit_omnistream_LowerCaseHelper.h" \
     "$headers/org_apache_flink_types_StringValueHelper.h"
-{
-    ldd "$regex"
-    ldd "$stringvalue"
-} >"$root/build/native-dependencies.txt"
+ldd "$native_lib" >"$root/build/native-dependencies.txt"
 if grep -q 'not found' "$root/build/native-dependencies.txt"; then
     cat "$root/build/native-dependencies.txt" >&2
     exit 1
@@ -77,10 +72,8 @@ stage=$(mktemp -d "$root/build/package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 package="boostkit-omnistream-depth-boost.jar"
 metadata="META-INF/depth-boost"
-stringvalue_resource="native/linux-aarch64/libflink_stringvalue_sve.so"
-mkdir -p "$stage/$metadata/linux-aarch64" "$stage/native/linux-aarch64"
-cp -- "$regex" "$stage/$metadata/linux-aarch64/libregex.so"
-cp -- "$stringvalue" "$stage/$stringvalue_resource"
+mkdir -p "$stage/$metadata/linux-aarch64"
+cp -- "$native_lib" "$stage/$metadata/linux-aarch64/libboostkit-omnistream-depth-boost.so"
 cp -- "$root/README.md" "$stage/$metadata/"
 (
     cd -- "$stage"
@@ -96,6 +89,6 @@ grep -q '^Premain-Class: com.huawei.boostkit.omnistream.MethodReplacerAgent' "$s
     echo "JNI exports, native dependencies and Agent manifest checks passed."
 } >"$stage/$metadata/BUILD_INFO.txt" 2>&1
 cp -- "$agent" "$stage/$package"
-"$JAVA_HOME/bin/jar" uf "$stage/$package" -C "$stage" "$metadata" -C "$stage" "$stringvalue_resource"
+"$JAVA_HOME/bin/jar" uf "$stage/$package" -C "$stage" "$metadata"
 mv -f -- "$stage/$package" "$root/dist/"
 echo "Package: $root/dist/$package"

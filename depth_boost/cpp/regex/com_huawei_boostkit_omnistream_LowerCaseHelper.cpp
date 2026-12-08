@@ -13,7 +13,8 @@
 
 static uint32_t CON[65536];
 
-static void initTable() {
+__attribute__((target("arch=armv8-a"))) static void initTable()
+{
     for (uint32_t i = 0; i < 65536; ++i) {
         CON[i] = i;
     }
@@ -22,7 +23,8 @@ static void initTable() {
     }
 }
 
-jint JNI_OnLoad(JavaVM *vm, void *reserved) {
+__attribute__((target("arch=armv8-a"))) jint JNI_OnLoad(JavaVM *vm, void *reserved)
+{
     initTable();
     return JNI_VERSION_1_8;
 }

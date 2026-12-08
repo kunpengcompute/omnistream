@@ -14,13 +14,9 @@ foreach(helper IsBlank LowerCase)
     endif()
 endforeach()
 
-file(GLOB SRC
+file(GLOB REGEX_SRC CONFIGURE_DEPENDS
         regex/*.cpp
 )
-
-add_library(regex SHARED ${SRC})
-target_compile_options(regex PRIVATE -O3 -march=armv8-a+sve)
-target_include_directories(regex PRIVATE ${JNI_HEADERS_DIR} ${JNI_INCLUDE_DIRS})
 
 if(NOT EXISTS "${JNI_HEADERS_DIR}/org_apache_flink_types_StringValueHelper.h")
     message(FATAL_ERROR "Missing generated JNI header for StringValueHelper; build java/pom.xml first")
@@ -29,8 +25,10 @@ file(GLOB STRINGVALUE_SRC CONFIGURE_DEPENDS
         stringvalue/*.cpp
 )
 
-add_library(flink_stringvalue_sve SHARED ${STRINGVALUE_SRC})
-target_compile_options(flink_stringvalue_sve PRIVATE -O3)
-target_include_directories(flink_stringvalue_sve PRIVATE ${JNI_HEADERS_DIR} ${JNI_INCLUDE_DIRS})
+add_library(depth_boost SHARED ${REGEX_SRC} ${STRINGVALUE_SRC})
+set_target_properties(depth_boost PROPERTIES OUTPUT_NAME "boostkit-omnistream-depth-boost")
+target_compile_options(depth_boost PRIVATE -O3)
+target_include_directories(depth_boost PRIVATE ${JNI_HEADERS_DIR} ${JNI_INCLUDE_DIRS})
 # Keep the JNI capability probe runnable before SVE availability is known.
-set_source_files_properties(stringvalue/stringvalue_sve.cpp PROPERTIES COMPILE_OPTIONS "-march=armv8-a+sve")
+set_source_files_properties(${REGEX_SRC} stringvalue/stringvalue_sve.cpp
+        PROPERTIES COMPILE_OPTIONS "-march=armv8-a+sve")

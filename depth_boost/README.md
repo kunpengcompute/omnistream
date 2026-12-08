@@ -19,7 +19,7 @@ bash depth_boost/build.sh
 
 默认使用 Flink 1.16.3 的 API 编译，Flink 本身由部署环境提供。部署到其他版本前，需要确认被覆盖的 Flink 类与目标发行包兼容，再用 `-Dflink.version=<版本>` 指定编译版本。脚本使用 `JAVA_HOME` 定位 JDK，`MVN` 可指定 Maven，`JOBS` 控制本地编译并发数。脚本参数会传给 Maven，可传入 `-s /path/to/settings.xml` 或 `-o`。
 
-脚本先编译 Java 并生成 JNI 头文件，再构建 `libregex.so` 和 `libflink_stringvalue_sve.so`。通过 JNI 符号、动态依赖和 Agent 入口检查后，两份动态库一起写入发行 JAR。`java/target/` 和 `build/` 中的文件用于构建和排查，只部署 `dist/` 中的发行 JAR。
+脚本先编译 Java 并生成 JNI 头文件，再构建 `libboostkit-omnistream-depth-boost.so`。通过 JNI 符号、动态依赖和 Agent 入口检查后，该动态库写入发行 JAR。`java/target/` 和 `build/` 中的文件用于构建和排查，只部署 `dist/` 中的发行 JAR。
 
 ## 部署 Flink 序列化与反序列化加速
 
@@ -46,7 +46,7 @@ env.java.opts: "-javaagent:/opt/flink/lib/boostkit-omnistream-depth-boost.jar -D
 | `agent.targets` | 目标业务类的全限定名，多个类用英文逗号分隔 |
 | `agent.lowerMethods` | 包含待替换的 `String.toLowerCase()` 调用的业务方法名，多个方法用英文逗号分隔 |
 | `agent.blankMethods` | 包含待替换的 `StringUtils.isBlank(CharSequence)` 调用的业务方法名，多个方法用英文逗号分隔 |
-| `agent.native.tmpdir` | 可选，指定用于提取 Agent 动态库的现有目录，必须可写且允许加载共享库 |
+| `agent.native.tmpdir` | 可选，指定用于提取内嵌动态库的现有目录，必须可写且允许加载共享库 |
 
 `targets`、`lowerMethods` 和 `blankMethods` 也可放到 `-javaagent:<JAR路径>=targets=...;lowerMethods=...;blankMethods=...` 的参数段中，参数用分号分隔，非空 Agent 参数优先于对应的 JVM 属性。配置目标类和需要加速的函数对应的目标方法；`lowerMethods` 和 `blankMethods` 可按需单独配置，也可同时配置。
 

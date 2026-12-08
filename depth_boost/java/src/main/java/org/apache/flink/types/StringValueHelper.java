@@ -18,15 +18,13 @@
 
 package org.apache.flink.types;
 
+import com.huawei.boostkit.omnistream.DepthBoostNativeLoader;
 import org.apache.flink.core.memory.ContiguousDataInputView;
 import org.apache.flink.core.memory.ContiguousDataOutputView;
 import org.apache.flink.core.memory.MemorySegment;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 
 /** Optional Linux AArch64 SVE codec for StringValue's variable-length UTF-16 payload. */
 final class StringValueHelper {
@@ -51,22 +49,14 @@ final class StringValueHelper {
                 status = "requires Linux/aarch64";
                 return false;
             }
-            try (InputStream library =
-                    StringValueHelper.class.getResourceAsStream(
-                            "/native/linux-aarch64/libflink_stringvalue_sve.so")) {
-                if (library == null) {
-                    status = "bundled native library is missing";
-                    return false;
-                }
-                Path directory = Files.createTempDirectory("flink-stringvalue-sve-");
-                directory.toFile().deleteOnExit();
-                Path extracted = directory.resolve("libflink_stringvalue_sve.so");
-                extracted.toFile().deleteOnExit();
-                Files.copy(library, extracted, StandardCopyOption.REPLACE_EXISTING);
-                System.load(extracted.toAbsolutePath().toString());
+            try {
+                DepthBoostNativeLoader.ensureLoaded(false);
                 boolean supported = supportsCodec();
                 status = supported ? "SVE codec available" : "CPU does not support SVE";
                 return supported;
+            } catch (FileNotFoundException e) {
+                status = "bundled native library is missing";
+                return false;
             } catch (IOException | LinkageError | SecurityException e) {
                 status = e.toString();
                 return false;
