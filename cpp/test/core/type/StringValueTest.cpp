@@ -56,18 +56,25 @@ TEST(StringValueTest, WriteAndReadLargeStringTest)
 
     // 写入数据到 DataOutputSerializer
     DataOutputSerializer out{};
-    uint8_t* data = reinterpret_cast<uint8_t*>(malloc(100));
     OutputBufferStatus outputBufferStatus_;
     out.setBackendBuffer(&outputBufferStatus_);
     stringValue.write(out);
 
+    // A truncated view must fail; the complete view uses the actual serialized length.
+    ASSERT_GT(out.length(), 100);
+    omnistream::datastream::NonSpanningWrapper truncated;
+    truncated.initializeFromMemoryBuffer(out.getData(), 100);
+    StringValue rejected;
+    EXPECT_THROW(rejected.read(truncated), std::logic_error);
+
     // 读取数据从 DataInputView
     omnistream::datastream::NonSpanningWrapper in;
-    in.initializeFromMemoryBuffer(out.getData(), 100);
+    in.initializeFromMemoryBuffer(out.getData(), out.length());
     StringValue stringValue2;
     stringValue2.read(in);
 
     EXPECT_EQ(stringValue.getValue(), stringValue2.getValue());
+    EXPECT_EQ(in.remaining(), 0);
 }
 
 TEST(StringValueTest, WriteStringTest)
