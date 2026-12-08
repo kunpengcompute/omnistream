@@ -1,0 +1,6 @@
+FROM swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_arm_01
+
+COPY .gitcode/dockerfiles/scripts /opt/docker_build_scripts
+RUN ls -al /opt/docker_build_scripts && bash /opt/docker_build_scripts/install-dependencies.sh --install-all-libs
+
+######安装开源依赖生成镜像 swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_01###########

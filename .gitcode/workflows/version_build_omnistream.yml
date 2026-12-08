@@ -1,0 +1,111 @@
+name: OmniStream Version Build
+
+on:
+  workflow_call:
+    inputs:
+      docker_img:
+        required: true
+        type: string
+      module:
+        required: true
+        type: string
+      jdk_version:
+        required: true
+        type: string
+      OmniStream_branch:
+        required: true
+        type: string
+      build_mode:
+        required: false
+        type: string
+        default: 'package'
+      componentVersion:
+        required: true
+        type: string
+      artifact_type:
+        required: true
+        type: string
+      Product_Version:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      docker_img:
+        required: true
+        type: string
+        default: 'swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_arm_03'
+      module:
+        required: true
+        type: string
+        default: 'openEuler22.03_JDK17'
+      jdk_version:
+        required: true
+        type: string
+        default: '17'
+      OmniStream_branch:
+        required: true
+        type: string
+        default: 'master'
+      build_mode:
+        required: true
+        type: string
+        default: 'package'
+      componentVersion:
+        required: true
+        type: string
+        default: 'Daily.26.3.0.B001'
+      artifact_type:
+        required: true
+        type: string
+        default: 'artifact'
+      Product_Version:
+        required: true
+        type: string
+        default: '26.3.RC1'
+permissions:
+  repository: read
+  id-token: write
+
+jobs:
+  JOB_Compile:
+    name: OmniStream Build
+    select: selected_by_default
+    runs-on: [self-hosted, openeuler, arm, cpu=2xlarge]
+    container:
+      image: ${{ inputs.docker_img }}
+    env:
+      BUILD_SCENARIO: version
+      module: ${{ inputs.module }}
+      jdk_version: ${{ inputs.jdk_version }}
+      OmniStream_branch: ${{ inputs.OmniStream_branch }}
+      componentVersion: ${{ inputs.componentVersion }}
+      build_mode: ${{ inputs.build_mode }}
+      kacc_json_branch: master
+      OmniOperator_branch: master
+      OmniOperator_url: https://gitcode.com/openeuler/OmniOperator.git
+      OmniStateStore_url: https://gitcode.com/openeuler/OmniStateStore.git
+      OmniStateStore_branch: tag_BeiMing_26.2.RC1.B017
+    steps:
+      - name: checkout_build_scripts
+        uses: checkout
+        with:
+          ref: ${{ inputs.OmniStream_branch }}
+          path: OmniStream       # 脚本以 ${WORKSPACE}/OmniStream 引用源码，目录名需固定
+      - name: build
+        run: |-
+          bash OmniStream/.gitcode/scripts/OmniStream_build.sh ${{ inputs.build_mode }}
+      - name: oidc-auth
+        uses: huaweicloud-oidc-auth
+        with:
+          audience: ${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+          region: cn-north-4
+          agency_urn: iam::${{ vars.BOOSTKIT_OBS_IAM_ACCOUNT }}:agency:${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+          provider_urn: iam::${{ vars.BOOSTKIT_OBS_IAM_ACCOUNT }}:oidcProvider:${{ vars.BOOSTKIT_OBS_OIDC_TRUST }}
+      - name: upload OmniStream artifact
+        id: upload_obs
+        uses: obs-upload
+        with:
+          endpoint: obs.cn-north-4.myhuaweicloud.com
+          bucket: boostkit-bigdata-public
+          artifact-path: output/*.zip*
+          object-prefix: ${{ inputs.artifact_type }}/OmniStream/${{ inputs.OmniStream_branch }}/${{ inputs.componentVersion }}/release/

@@ -1,0 +1,60 @@
+name: UT Job
+
+on:
+  workflow_call:
+    inputs:
+      docker_img:
+        required: true
+        type: string
+      pr_id:
+        required: true
+        type: string
+      target_branch:
+        required: true
+        type: string
+      jdk_version:
+        required: true
+        type: string
+
+jobs:
+  JOB_Compile:
+    name: Compile
+    select: selected_by_default
+    runs-on: [self-hosted, openeuler, arm, flavor=2xlarge]
+    container:
+      image: ${{ inputs.docker_img }}
+    env:
+      jdk_version: ${{ inputs.jdk_version }}
+    steps:
+      # save 端 key 每次运行唯一且不给 restore-keys，靠"全部未命中即落盘"写新缓存；restore 端精确 key 故意永不等于 save 端，只靠前缀取最近一份
+      - name: ccache_tag
+        id: cct
+        run: |-
+          printf 'tag=%s\n' "${ATOMGIT_RUN_ID:-$(date +%s)}" >> "$ATOMGIT_OUTPUT"
+      - name: restore_ccache
+        uses: cache
+        with:
+          path: /home/jenkins/agent/build_cache/.ccache
+          key: ccache-coverage-hit-${{ steps.cct.outputs.tag }}
+          restore-keys: |
+            ccache-coverage-
+      - name: checkout
+        identifier: checkout
+        uses: checkout
+        with:
+          allow-unsafe-pr-checkout: true
+          ref: refs/merge-requests/${{ inputs.pr_id }}/merge
+          path: OmniStream            # 脚本以 ${WORKSPACE}/OmniStream 引用源码，目录名需固定
+      - name: build
+        run: |-
+          export BUILD_SCENARIO=gate
+          if [ -f OmniStream/.gitcode/scripts/OmniStream_build.sh ]; then
+            bash OmniStream/.gitcode/scripts/OmniStream_build.sh coverages_cpp
+          else
+            echo "ERROR: OmniStream_build.sh 在预合入代码和基分支中均不存在"; exit 1
+          fi
+      - name: save_ccache
+        uses: cache
+        with:
+          path: /home/jenkins/agent/build_cache/.ccache
+          key: ccache-coverage-${{ steps.cct.outputs.tag }}

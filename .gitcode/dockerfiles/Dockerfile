@@ -33,7 +33,7 @@ ENV LANG=en_US.UTF-8
 # Ignore SSL certificate verification in Git
 RUN git config --global http.sslVerify false
 
-COPY install-dependencies.sh /root/scripts/install-dependencies.sh
+COPY .gitcode/dockerfiles/scripts /root/scripts
 SHELL ["/bin/bash", "-lc"]
 
 # Install dependencies.
