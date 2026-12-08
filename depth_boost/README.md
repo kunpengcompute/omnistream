@@ -4,7 +4,7 @@
 
 | 模块 | 用途 | 启用方式 |
 | --- | --- | --- |
-| Java Agent | 替换指定业务方法中的 `String.toLowerCase()` 调用 | 用户配置 `-javaagent`、目标类和目标方法 |
+| Java Agent | 替换指定业务方法中的 `String.toLowerCase()` 和 `StringUtils.isBlank(CharSequence)` 调用 | 用户配置 `-javaagent`、目标类和目标方法 |
 | Flink 序列化与反序列化 | 通过同名类覆盖 Flink 的 `StringValue` 和相关读写视图，为字符串读写提供 SVE 快路径 | 复制 JAR 到 `$FLINK_HOME/lib` 并重启 Flink，无需额外配置 |
 
 ## 构建
@@ -35,19 +35,21 @@ cp depth_boost/dist/boostkit-omnistream-depth-boost.jar "$FLINK_HOME/lib/"
 
 ## 可选配置 Java Agent
 
-需要函数替换时，在 `$FLINK_HOME/conf/flink-conf.yaml` 中为目标 JVM 指定同一个 JAR。以下示例假定 Flink 安装在 `/opt/flink`，会替换 `CleanJob.buildIndex` 方法体中的无参 `String.toLowerCase()` 调用。按实际安装路径、类名和方法名调整后重启相关进程。
+需要函数替换时，在 `$FLINK_HOME/conf/flink-conf.yaml` 中为目标 JVM 指定同一个 JAR。以下示例假定 Flink 安装在 `/opt/flink`，会替换 `CleanJob.buildIndex` 方法体中的无参 `String.toLowerCase()` 调用，以及 `CleanJob.validatePayload` 方法体中的 `org.apache.commons.lang3.StringUtils.isBlank(CharSequence)` 调用。按实际安装路径、类名和方法名调整后重启相关进程。
 
 ```yaml
-env.java.opts: "-javaagent:/opt/flink/lib/boostkit-omnistream-depth-boost.jar -Dagent.targets=com.demo.pipeline.CleanJob -Dagent.lowerMethods=buildIndex"
+env.java.opts: "-javaagent:/opt/flink/lib/boostkit-omnistream-depth-boost.jar -Dagent.targets=com.demo.pipeline.CleanJob -Dagent.lowerMethods=buildIndex -Dagent.blankMethods=validatePayload"
 ```
 
 | JVM 属性 | 说明 |
 | --- | --- |
 | `agent.targets` | 目标业务类的全限定名，多个类用英文逗号分隔 |
-| `agent.lowerMethods` | 包含待替换调用的业务方法名，多个方法用英文逗号分隔 |
-| `agent.blankMethods` | 兼容旧配置，当前 `isBlank` 的 Agent 替换处于停用状态 |
+| `agent.lowerMethods` | 包含待替换的 `String.toLowerCase()` 调用的业务方法名，多个方法用英文逗号分隔 |
+| `agent.blankMethods` | 包含待替换的 `StringUtils.isBlank(CharSequence)` 调用的业务方法名，多个方法用英文逗号分隔 |
 | `agent.native.tmpdir` | 可选，指定用于提取 Agent 动态库的现有目录，必须可写且允许加载共享库 |
 
-`targets`、`lowerMethods` 和 `blankMethods` 也可放到 `-javaagent:<JAR路径>=targets=...;lowerMethods=...` 的参数段中，参数用分号分隔，非空 Agent 参数优先于对应的 JVM 属性。只有目标类和 `lowerMethods` 都已设置时，Agent 才安装替换规则。
+`targets`、`lowerMethods` 和 `blankMethods` 也可放到 `-javaagent:<JAR路径>=targets=...;lowerMethods=...;blankMethods=...` 的参数段中，参数用分号分隔，非空 Agent 参数优先于对应的 JVM 属性。配置目标类和需要加速的函数对应的目标方法；`lowerMethods` 和 `blankMethods` 可按需单独配置，也可同时配置。
 
 `toLowerCase` 的 native 路径适用于长度大于 1024 且可使用 compact String 布局的字符串。JDK 8、特殊语言环境及需要 JDK 原生转换语义的字符走 Java 回退路径。
+
+`isBlank` 用于判断输入是否为 `null`、空字符串或仅包含空白字符。Agent 将目标业务方法中的 `StringUtils.isBlank(CharSequence)` 调用替换为 `com.huawei.boostkit.omnistream.IsBlankHelper.isBlankFast(CharSequence)`。String 输入按 Latin1 或 UTF-16 存储形式通过 JNI 调用 SVE 实现，支持 JDK 8 的 `char[]` 和 JDK 9+ 的 `byte[]` 布局；其他 `CharSequence` 输入使用 `Character.isWhitespace` 逐字符判断。
