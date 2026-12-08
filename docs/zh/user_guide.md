@@ -776,14 +776,14 @@ UDF翻译工具用于将DataStream作业中的Java UDF翻译为C++实现（即UD
 
 升级或卸载OmniStream时请满足操作规范。
 
-#### 升级软件<a name="section1255684918527"></a>
+### 升级软件<a name="section1255684918527"></a>
 
 >![](public_sys-resources/icon-notice.gif) **须知：** 
 >当前暂不支持通过工具进行升级，因此如需要升级，请下载安装包重新安装。
 
 请通过[鲲鹏社区](https://www.hikunpeng.com/zh/developer/download?title=%E5%A4%A7%E6%95%B0%E6%8D%AE&subTitle=OmniRuntime)下载要升级的OmniStream Flink Native化软件安装包。
 
-#### 卸载软件<a name="section1939611410533"></a>
+### 卸载软件<a name="section1939611410533"></a>
 
 >![](public_sys-resources/icon-notice.gif) **须知：** 
 >
@@ -803,4 +803,4 @@ UDF翻译工具用于将DataStream作业中的Java UDF翻译为C++实现（即UD
 
 | 文档版本 | 发布日期 | 修改说明 |
 | --- | --- | --- |
-| 01 | 2026-09-30 | 第一次正式发布。 |
+| 01 | 2026-12-30 | 第一次正式发布。 |

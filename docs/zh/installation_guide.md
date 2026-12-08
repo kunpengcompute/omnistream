@@ -1,6 +1,6 @@
 # 安装指南<a name="ZH-CN_TOPIC_0000002517504838"></a>
 
-本文介绍OmniStream的单机容器化部署，包括环境准备、软件包获取、Flink集群配置和OmniStream安装。安装后，可参见[用户指南](./user_guide.md)启用OmniStream并运行作业。
+本文介绍OmniStream的单机容器化部署，包括环境准备、软件包获取、Flink集群配置和OmniStream安装。安装后，请参见《[用户指南](./user_guide.md)》启用OmniStream并运行作业。
 
 ## 安装简介<a name="ZH-CN_TOPIC_0000002548944711"></a>
 
@@ -563,6 +563,8 @@ rpm -ivh yaml-cpp-0.6.3-2.oe2203sp4.aarch64.rpm
 
 ### 安装UDF翻译工具（可选）<a name="ZH-CN_TOPIC_0000002517504824"></a>
 
+仅在需要将Java UDF翻译为C++实现时安装此工具。
+
 #### 安装UDF翻译工具RPM包<a name="section5466185845817"></a>
 
 1. 从[**表 3** 软件获取列表](#软件获取列表)中获取UDF翻译工具的RPM包，将RPM包上传至物理机的`/opt`目录。
@@ -645,7 +647,7 @@ rpm -ivh yaml-cpp-0.6.3-2.oe2203sp4.aarch64.rpm
         ```
 
     2. 安装jemalloc。
-        1. 下载[jemalloc-5.3.0.tar.gz](https://github.com/jemalloc/jemalloc/archive/refs/tags/5.3.0.tar.gz)，并上传到物理机的`/opt/omni-operator/`目录。如目录不存在，请先创建。
+        1. 从[表 2 操作系统和软件要求](#操作系统和软件要求)获取`jemalloc-5.3.0.tar.gz`，并上传到物理机的`/opt/omni-operator/`目录。如目录不存在，请先创建。
 
            ```bash
            mkdir -p /opt/omni-operator/
@@ -810,4 +812,4 @@ rpm -ivh --nodeps AI4C-1.0.4-8.aarch64.rpm
 
 | 文档版本 | 发布日期 | 修改说明 |
 | --- | --- | --- |
-| 01 | 2026-09-30 | 第一次正式发布。 |
+| 01 | 2026-12-30 | 第一次正式发布。 |

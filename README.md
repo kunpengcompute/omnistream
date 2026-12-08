@@ -100,7 +100,7 @@ OmniStream Flink Native化的配置限制包括数据类型、算子支持、状
 详情请参见[DataStream算子和UDF支持情况](docs/zh/user_guide.md#datastream算子和udf支持情况)。
 
 - Source和Sink目前只支持Kafka数据源。
-- 支持的算子有限：Map、FlatMap、GroupReduce、Filter、Source、Sink。
+- 支持的算子有限：Map、FlatMap、Reduce、Filter、Source、Sink。
 - Filter算子目前只支持RichFilterFunction。
 - 仅支持使用内存和RocksDB状态后端的场景下创建Checkpoint/Savepoint快照，相关配置项及命令与社区Flink保持一致。
 
@@ -126,20 +126,21 @@ Nexmark：一个用于评估连续数据流上查询性能的基准套件，为�
 项目全量目录层级如下：
 
 ```text
-├─cpp
-│  ├─conf
-│  ├─connector
-│  ├─core
-│  ├─datagen
-│  ├─include
-│  ├─jni
-│  ├─runtime
-│  ├─streaming
-│  ├─tabler
-│  ├─test
-│  ├─third_party
-│  ├─translate
-│  └─zemo
+├─cpp                                                        # C++源码目录
+│  ├─conf                                                    # 配置文件目录
+│  ├─connector                                               # 连接器实现目录
+│  ├─core                                                    # 核心基础组件目录
+│  ├─datagen                                                 # 测试数据生成目录
+│  ├─include                                                 # 头文件目录
+│  ├─jni                                                     # JNI接口目录
+│  ├─runtime                                                 # 运行时组件目录
+│  ├─streaming                                               # 流处理实现目录
+│  ├─formats                                                 # 数据格式实现目录
+│  ├─table                                                   # 表与SQL算子实现目录
+│  ├─test                                                    # 测试代码目录
+│  ├─third_party                                             # 第三方依赖目录
+│  ├─translate                                               # 执行计划转换目录
+│  └─zemo                                                    # 内存管理组件目录
 ├─docs                                                       # 项目文档目录
 │   ├── zh                                                   # 中文文档目录
 │   │   ├── figures                                          # 中文文档图片资源目录
@@ -230,44 +231,16 @@ Nexmark：一个用于评估连续数据流上查询性能的基准套件，为�
 **表 1** 公网地址声明<a id="公网地址声明"></a>
 
 <a name="zh-cn_topic_0000002547269015_table5591719574"></a>
-<table><tbody><tr id="zh-cn_topic_0000002547269015_row13592819778"><th class="firstcol" valign="top" width="30%" id="mcps1.2.3.1.1"><p id="zh-cn_topic_0000002547269015_p559212199711"><a name="zh-cn_topic_0000002547269015_p559212199711"></a><a name="zh-cn_topic_0000002547269015_p559212199711"></a>开源软件/第三方软件</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.2.3.1.1 "><p id="zh-cn_topic_0000002547269015_p1259291919710"><a name="zh-cn_topic_0000002547269015_p1259291919710"></a><a name="zh-cn_topic_0000002547269015_p1259291919710"></a>GCC</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000002547269015_row959213199719"><th class="firstcol" valign="top" width="30%" id="mcps1.2.3.2.1"><p id="zh-cn_topic_0000002547269015_p25928193714"><a name="zh-cn_topic_0000002547269015_p25928193714"></a><a name="zh-cn_topic_0000002547269015_p25928193714"></a>类型</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.2.3.2.1 "><p id="zh-cn_topic_0000002547269015_p259214193711"><a name="zh-cn_topic_0000002547269015_p259214193711"></a><a name="zh-cn_topic_0000002547269015_p259214193711"></a>开源软件</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000002547269015_row15921819775"><th class="firstcol" valign="top" width="30%" id="mcps1.2.3.3.1"><p id="zh-cn_topic_0000002547269015_p145921119774"><a name="zh-cn_topic_0000002547269015_p145921119774"></a><a name="zh-cn_topic_0000002547269015_p145921119774"></a>公网IP地址/公网URL地址/域名/邮箱地址</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.2.3.3.1 "><p id="zh-cn_topic_0000002547269015_p8592141918714"><a name="zh-cn_topic_0000002547269015_p8592141918714"></a><a name="zh-cn_topic_0000002547269015_p8592141918714"></a><a href="https://gcc.gnu.org/bugs/" target="_blank" rel="noopener noreferrer">https://gcc.gnu.org/bugs/</a></p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000002547269015_row559214191971"><th class="firstcol" valign="top" width="30%" id="mcps1.2.3.4.1"><p id="zh-cn_topic_0000002547269015_p1359219191070"><a name="zh-cn_topic_0000002547269015_p1359219191070"></a><a name="zh-cn_topic_0000002547269015_p1359219191070"></a>所在文件类型</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.2.3.4.1 "><p id="zh-cn_topic_0000002547269015_p1059214191475"><a name="zh-cn_topic_0000002547269015_p1059214191475"></a><a name="zh-cn_topic_0000002547269015_p1059214191475"></a>二进制</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000002547269015_row185922197711"><th class="firstcol" valign="top" width="30%" id="mcps1.2.3.5.1"><p id="zh-cn_topic_0000002547269015_p7593619372"><a name="zh-cn_topic_0000002547269015_p7593619372"></a><a name="zh-cn_topic_0000002547269015_p7593619372"></a>文件名</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.2.3.5.1 "><p id="zh-cn_topic_0000002547269015_p1559317198713"><a name="zh-cn_topic_0000002547269015_p1559317198713"></a><a name="zh-cn_topic_0000002547269015_p1559317198713"></a>libboostkit-omniop-vector-2.0.0-aarch64.so</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000002547269015_row0593141917711"><th class="firstcol" valign="top" width="30%" id="mcps1.2.3.6.1"><p id="zh-cn_topic_0000002547269015_p1459319197711"><a name="zh-cn_topic_0000002547269015_p1459319197711"></a><a name="zh-cn_topic_0000002547269015_p1459319197711"></a>用途描述</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.2.3.6.1 "><p id="zh-cn_topic_0000002547269015_p2059320191370"><a name="zh-cn_topic_0000002547269015_p2059320191370"></a><a name="zh-cn_topic_0000002547269015_p2059320191370"></a>对应的邮箱地址为GCC开源组件官网地址，为编译开源组件时被动引入，产品实际未使用。</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000002547269015_row259317197712"><th class="firstcol" valign="top" width="30%" id="mcps1.2.3.7.1"><p id="zh-cn_topic_0000002547269015_p195931919976"><a name="zh-cn_topic_0000002547269015_p195931919976"></a><a name="zh-cn_topic_0000002547269015_p195931919976"></a>软件包</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.2.3.7.1 "><p id="zh-cn_topic_0000002547269015_p12877016104"><a name="zh-cn_topic_0000002547269015_p12877016104"></a><a name="zh-cn_topic_0000002547269015_p12877016104"></a>BoostKit-omniop_2.0.0.zip</p>
-<p id="zh-cn_topic_0000002547269015_p1959311194714"><a name="zh-cn_topic_0000002547269015_p1959311194714"></a><a name="zh-cn_topic_0000002547269015_p1959311194714"></a>boostkit-omniop-operator-2.0.0-aarch64-centos.tar.gz</p>
-</td>
-</tr>
-</tbody>
-</table>
+
+| 项目 | 内容 |
+| --- | --- |
+| 开源软件/第三方软件 | GCC |
+| 类型 | 开源软件 |
+| 公网IP地址/公网URL地址/域名/邮箱地址 | [GCC缺陷报告指南](https://gcc.gnu.org/bugs/) |
+| 所在文件类型 | 二进制 |
+| 文件名 | libboostkit-omniop-vector-2.0.0-aarch64.so |
+| 用途描述 | 该网址为GCC官方缺陷报告指南，为编译开源组件时被动引入，产品实际未使用。 |
+| 软件包 | BoostKit-omniop_2.0.0.zip<br>boostkit-omniop-operator-2.0.0-aarch64-centos.tar.gz |
 
 ## 免责声明<a name="ZH-CN_TOPIC_0000002549641559"></a>
 
@@ -320,4 +293,4 @@ docs目录下的文档适用CC-BY 4.0许可证，具体请参见[LICENSE](./docs
 
 | 文档版本 | 发布日期 | 修改说明 |
 | --- | --- | --- |
-| 01 | 2026-09-30 | 第一次正式发布。 |
+| 01 | 2026-12-30 | 第一次正式发布。 |

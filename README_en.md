@@ -97,7 +97,7 @@ OmniStream has restrictions on supported data types, operators, and state backen
 For details, see [Supported DataStream operators and UDFs](docs/en/user_guide.md#supported-datastream-operators-and-udfs).
 
 - Source and Sink support only Kafka data sources.
-- These operators are supported: Map, FlatMap, GroupReduce, Filter, Source, and Sink.
+- These operators are supported: Map, FlatMap, Reduce, Filter, Source, and Sink.
 - The Filter operator must be RichFilterFunction.
 - Checkpoints and savepoints can only be created when using the in-memory or RocksDB state backends. The related configuration options and commands are consistent with those of the open-source Flink community.
 
