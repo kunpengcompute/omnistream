@@ -9,7 +9,6 @@
 #include "typeinfo/TypeInfoFactory.h"
 #include "core/typeutils/MapSerializer.h"
 #include "table/typeutils/RowDataIntPairSerializer.h"
-#include "table/typeutils/RowDataSerializer.h"
 #include <limits>
 
 enum class StreamStateHandleType {
@@ -761,7 +760,8 @@ TypeInformation* CreateTypeInfoIfValid(
 }
 
 namespace {
-constexpr const char* UPDATABLE_TOPN_STATE_NAME = "data-state-with-update";
+// UPDATABLE_TOPN_STATE_NAME is provided by RowDataIntPairSerializer.h (single source
+// of truth shared with UpdatableTopNFunction's state registration).
 
 // Rebuilds UpdatableTopNFunction's "data-state-with-update" MapState value
 // serializer as the native RowDataIntPairSerializer so that the heap/rocksdb
@@ -787,21 +787,25 @@ TypeSerializer* BuildUpdatableTopNValueMapSerializer(
         return nullptr;
     }
     const auto& valueJson = stateSerializerJson.at(SerializerJsonInfo::VALUE_SERIALIZER_KEY);
+    // Derive the row arity directly from the ROW logical type instead of building a
+    // throwaway TypeInformation (which would leak both the InternalTypeInfo wrapper
+    // and its RowDataSerializer, since InternalTypeInfo's default destructor does not
+    // own the raw typeSerializer pointer). This is the same structure consumed by
+    // TypeInfoFactory::createInternalTypeInfoOfRow.
     int arity = 0;
     if (valueJson.contains("fieldSerializers") && valueJson.at("fieldSerializers").is_array() &&
         !valueJson.at("fieldSerializers").empty()) {
-        auto* rowTypeInfo =
-            CreateTypeInfoIfValid(valueJson.at("fieldSerializers").at(0), stateName, "rowSerializer", true);
-        if (rowTypeInfo != nullptr) {
-            auto* rowSerializer = dynamic_cast<RowDataSerializer*>(rowTypeInfo->getTypeSerializer());
-            if (rowSerializer != nullptr) {
-                arity = rowSerializer->getArity();
-            }
+        nlohmann::json rowJson = valueJson.at("fieldSerializers").at(0);
+        // Tolerate both JSON dialects: the restore path (Java->C++) nests objects,
+        // while the C++ writer dialect may embed the field serializer as a string.
+        if (rowJson.is_string()) {
+            rowJson = nlohmann::json::parse(rowJson.get<std::string>());
         }
-    }
-    if (arity <= 0) {
         try {
-            arity = static_cast<int>(valueJson.at("fieldSerializers").at(0).at("logicalType").at("fields").size());
+            if (rowJson.is_object() && rowJson.contains("logicalType") && rowJson.at("logicalType").is_object() &&
+                rowJson.at("logicalType").contains("fields") && rowJson.at("logicalType").at("fields").is_array()) {
+                arity = static_cast<int>(rowJson.at("logicalType").at("fields").size());
+            }
         } catch (const std::exception&) {
             arity = 0;
         }

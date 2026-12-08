@@ -25,6 +25,11 @@
 #include "table/typeutils/RowDataSerializer.h"
 #include "table/types/logical/RowType.h"
 
+// Single source of truth for UpdatableTopNFunction's MapState name. It is shared by
+// the operator (state registration) and the restore bridge (OmniTaskBridgeImpl2),
+// which must use the exact same name to rebuild the ROW_INT_PAIR_BK serializer.
+inline constexpr const char* UPDATABLE_TOPN_STATE_NAME = "data-state-with-update";
+
 // Value of UpdatableTopNFunction's "data-state-with-update" MapState
 // (Flink: MapState<rowKey RowData, Tuple2<RowData, Integer>> where the
 // Tuple2 f0 is the record and f1 is the inner rank within the same sort key).

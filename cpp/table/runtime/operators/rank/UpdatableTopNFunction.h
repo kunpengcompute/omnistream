@@ -127,7 +127,7 @@ public:
         auto* valueSer = new RowDataIntPairSerializer(
             static_cast<int>(this->inputRowType->size()), *this->inputTypeNames);
         auto* desc = new MapStateDescriptor<RowData*, RowDataIntPair*>(
-            "data-state-with-update", rowKeySer, valueSer);
+            UPDATABLE_TOPN_STATE_NAME, rowKeySer, valueSer);
         desc->setKeyValueBackendTypeId(BackendDataType::ROW_BK, BackendDataType::ROW_INT_PAIR_BK);
         auto* runtimeContext = static_cast<StreamingRuntimeContext<K>*>(this->getRuntimeContext());
         dataState = runtimeContext->template getMapState<RowData*, RowDataIntPair*>(desc);
