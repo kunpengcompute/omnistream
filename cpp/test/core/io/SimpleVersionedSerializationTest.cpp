@@ -35,6 +35,9 @@ struct TrackedSerializedValue {
         ++live;
     }
 
+    TrackedSerializedValue& operator=(const TrackedSerializedValue&) = default;
+    TrackedSerializedValue& operator=(TrackedSerializedValue&&) noexcept = default;
+
     ~TrackedSerializedValue()
     {
         --live;
