@@ -12,7 +12,8 @@
 set -euo pipefail
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly DOCKERFILE="${SCRIPT_DIR}/Dockerfile"
+readonly REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+readonly DOCKERFILE="${REPO_ROOT}/dockerfiles/Dockerfile"
 readonly BUILD_PARALLELISM="${BUILD_PARALLELISM:-32}"
 
 # Maps an "<os>/<architecture>" target to its local base-image tag and archive URL.
@@ -28,7 +29,7 @@ declare -A BASE_IMAGE_URLS=(
 
 usage() {
     cat <<'EOF'
-Usage: bash scripts/build-compile-env-image.sh <os> <architecture> [options]
+Usage: bash dockerfiles/scripts/build-compile-env-image.sh <os> <architecture> [options]
 
 Supported targets:
 EOF
@@ -39,11 +40,11 @@ EOF
 
 Options:
   -p, --proxy <url>       HTTP/HTTPS proxy used to download resources and build the image
-  -t, --tag <image>       Image name and tag (default: omnistream-build-env:<os>-<architecture>-<YYYYMMDD>)
+  -t, --tag <image>       Image name and tag (default: omnistream-compile-env:<os>-<architecture>-<YYYYMMDD>)
   -h, --help              Show this help message
 
 Example:
-  bash scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64 --proxy http://proxy.example.com:8080
+  bash dockerfiles/scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64 --proxy http://proxy.example.com:8080
 EOF
 }
 
@@ -63,7 +64,6 @@ if [[ ! "${TARGET_OS}" =~ ^[[:alnum:]._-]+$ || ! "${TARGET_ARCH}" =~ ^[[:alnum:]
 fi
 
 PROXY_URL=""
-IMAGE_NAME=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -p|--proxy)
@@ -136,4 +136,5 @@ if [[ -n "${PROXY_URL}" ]]; then
 fi
 
 echo "Building ${IMAGE_TAG} from ${BASE_IMAGE}..."
-docker build "${docker_build_args[@]}" "${SCRIPT_DIR}"
+# 构建上下文必须是仓库根目录：dockerfiles/Dockerfile 里的 COPY dockerfiles/scripts 依赖该相对路径。
+docker build "${docker_build_args[@]}" "${REPO_ROOT}"

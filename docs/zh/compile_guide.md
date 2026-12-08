@@ -92,8 +92,8 @@
 
 ### 搭建编译环境
 
-基于[Dockerfile](../../scripts/Dockerfile)和[install-dependencies.sh](../../scripts/install-dependencies.sh)，
-仓内脚本[build-compile-env-image.sh](../../scripts/build-compile-env-image.sh)可快速搭建包含上述所有依赖的容器环境，
+基于[Dockerfile](../../dockerfiles/Dockerfile)和[install-dependencies.sh](../../dockerfiles/scripts/install-dependencies.sh)，
+仓内脚本[build-compile-env-image.sh](../../dockerfiles/scripts/build-compile-env-image.sh)可快速搭建包含上述所有依赖的容器环境，
 具体使用方式可通过`scripts/build-compile-env-image.sh --help`查看。
 
 以OpenEuler-22.03-lts-sp4操作系统为例，使用方式如下：
@@ -101,9 +101,9 @@
 1. 执行脚本，构建容器镜像。
 
     ```bash
-    bash scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64
+    bash dockerfiles/scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64
     ```
-    
+
     脚本执行完毕后（耗时约1小时），镜像会被加载到宿主机中，默认镜像Tag为`omnistream-compile-env:openeuler-22.03-lts-sp4-aarch64-<date>`，
     其中`<date>`为镜像构建的当天日期，比如`20260909`。
 

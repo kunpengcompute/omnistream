@@ -1,6 +1,6 @@
 FROM swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_arm_02
 
-COPY .gitcode/dockerfiles/scripts /opt/docker_build_scripts
+COPY dockerfiles/scripts /opt/docker_build_scripts
 # PATH 命中工具链 Maven 才读得到 --setup maven 写的 settings.xml；目录名取自各自 tar 包顶层。
 RUN export JAVA_HOME=/opt/buildtools/bisheng-jdk1.8.0_342 \
 && export MAVEN_HOME=/opt/buildtools/apache-maven-3.9.9 \
