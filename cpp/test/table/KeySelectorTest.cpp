@@ -18,6 +18,24 @@
 #include <OmniOperatorJIT/core/test/util/test_util.h>
 #include <utility>
 
+TEST(KeySelectorTest, SelectsTimestampWithLocalTimeZoneFromVectorAndRow)
+{
+    constexpr int64_t epochMillis = 1738946000111LL;
+    constexpr auto timestampType = omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE;
+    const std::unique_ptr<omnistream::VectorBatch> batch(
+        omnistream::VectorBatch::CreateVectorBatch(1, {timestampType}));
+    batch->SetValueAt<int64_t>(0, 0, epochMillis);
+    batch->setRowKind(0, RowKind::INSERT);
+
+    const std::unique_ptr<RowData> row(batch->extractRowData(0));
+    ASSERT_NE(row, nullptr);
+    ASSERT_FALSE(row->isNullAt(0));
+
+    KeySelector<int64_t> selector({timestampType}, {0});
+    EXPECT_EQ(selector.getKey(batch.get(), 0), epochMillis);
+    EXPECT_EQ(selector.getKey(row.get()), epochMillis);
+}
+
 TEST(KeySelectorTest, SelectFromVB)
 {
     // Create the input VB
