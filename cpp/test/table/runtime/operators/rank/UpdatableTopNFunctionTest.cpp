@@ -871,4 +871,14 @@ TEST(UpdatableTopNFunctionTest, ValueSerializerMetadataMatchesFlinkTuple)
     EXPECT_EQ(rankField.at("type").get<int>(), static_cast<int>(SerializerType::INT));
 }
 
+// Native: the metadata-less constructor (used by the restore bridge to rebuild the
+// serializer from a known arity) must NOT silently emit a broken Tuple2 schema. It
+// has no field types, so toJson() must fail fast instead of producing a one-field
+// Tuple2 metadata.
+TEST(UpdatableTopNFunctionTest, MetadataLessValueSerializerToJsonThrows)
+{
+    RowDataIntPairSerializer serializer(3);
+    EXPECT_THROW(serializer.toJson(), std::exception);
+}
+
 } // namespace

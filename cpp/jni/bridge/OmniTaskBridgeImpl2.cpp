@@ -812,6 +812,11 @@ TypeSerializer* BuildUpdatableTopNValueMapSerializer(
         }
         return nullptr;
     }
+    // Metadata-less construction is intentional here: this instance is only used to
+    // DESERIALIZE the restored value bytes. The operator's open() re-registers the
+    // state with the type-carrying (two-argument) serializer, which overwrites this
+    // serializer in the state meta info before any snapshot; calling toJson() on a
+    // metadata-less instance would throw by design.
     auto* pairSerializer = new RowDataIntPairSerializer(arity);
     return new MapSerializer(keyTypeInfo->getTypeSerializer(), pairSerializer);
 }

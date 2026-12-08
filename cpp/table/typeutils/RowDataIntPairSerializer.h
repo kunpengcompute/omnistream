@@ -45,6 +45,9 @@ struct RowDataIntPair {
 
 class RowDataIntPairSerializer : public TypeSerializerSingleton {
 public:
+    // Metadata-less constructor: only valid for (de)serialization (e.g. the restore
+    // path, which reconstructs the serializer from a known arity). It carries no
+    // field type information, so toJson() must not be used on such an instance.
     explicit RowDataIntPairSerializer(int numFields)
         : rowSerializer_(numFields), numFields_(numFields)
     {
@@ -115,13 +118,20 @@ public:
     // back to ROW_INT_PAIR_BK (see OmniTaskBridgeImpl2::convertResult).
     std::string toJson() override
     {
+        // Fail fast instead of silently emitting an incomplete Tuple2 schema. Only the
+        // two-argument constructor (which carries the input row field types) can produce
+        // metadata equivalent to Flink's TupleSerializer<Tuple2<RowData, Integer>>.
+        if (metaRowSerializer_ == nullptr) {
+            THROW_LOGIC_EXCEPTION(
+                "RowDataIntPairSerializer::toJson requires the field types; construct with "
+                "(numFields, fieldTypeNames). The metadata-less constructor is only valid for "
+                "deserialization.");
+        }
         nlohmann::json jsonObj;
         jsonObj["type"] = static_cast<int>(SerializerType::TUPLE);
         jsonObj["element_type"] = std::string("org.apache.flink.api.java.tuple.Tuple2");
         nlohmann::json fieldArr = nlohmann::json::array();
-        if (metaRowSerializer_ != nullptr) {
-            fieldArr.push_back(metaRowSerializer_->toJson());
-        }
+        fieldArr.push_back(metaRowSerializer_->toJson());
         IntSerializer intSerializer;
         fieldArr.push_back(intSerializer.toJson());
         jsonObj["fieldSerializers"] = fieldArr;
