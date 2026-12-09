@@ -70,7 +70,7 @@ fi
 
 stage=$(mktemp -d "$root/build/package.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-package="boostkit-omnistream-depth-boost.jar"
+package="000-boostkit-omnistream-depth-boost.jar"
 metadata="META-INF/depth-boost"
 mkdir -p "$stage/$metadata/linux-aarch64"
 cp -- "$native_lib" "$stage/$metadata/linux-aarch64/libboostkit-omnistream-depth-boost.so"

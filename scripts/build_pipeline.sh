@@ -86,7 +86,7 @@ function build_depth_boost() {
         exit 1
     }
 
-    local depth_boost_jar="$project_root/depth_boost/dist/boostkit-omnistream-depth-boost.jar"
+    local depth_boost_jar="$project_root/depth_boost/dist/000-boostkit-omnistream-depth-boost.jar"
     cp -f "$depth_boost_jar" "$OMNI_HOME/lib/"
     echo "$(date) Finish building depth_boost: $depth_boost_jar"
 }
