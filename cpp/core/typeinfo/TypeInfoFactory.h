@@ -27,6 +27,10 @@ public:
 
     static TypeInformation* createInternalTypeInfoOfRow(const nlohmann::json& fields);
 
+    // Builds an owned RowType from a row logical type "fields" array (same JSON schema
+    // consumed by createInternalTypeInfoOfRow). The caller owns the returned RowType.
+    static omnistream::RowType* createRowTypeFromFields(const nlohmann::json& fields);
+
     // Tuple
     static TypeInformation* createTupleTypeInfo(const nlohmann::json& rowType);
 

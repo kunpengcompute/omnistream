@@ -721,6 +721,30 @@ void HeapRestoreKVState<K>::writeMapEntry(const std::vector<int8_t>& keyBytes, B
                 (*kvMap)[uk] = vec;
             }
         }
+    } else if (mapKeyId == BackendDataType::ROW_BK && mapValId == BackendDataType::ROW_INT_PAIR_BK) {
+        // UpdatableTopNFunction "data-state-with-update":
+        // MapState<rowKey RowData*, Tuple2-equivalent RowDataIntPair*>.
+        using UK = RowData*;
+        using UV = RowDataIntPair*;
+        auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, emhash7::HashMap<UK, UV>*>*>(
+            stateInfo_.mainTablePtr);
+
+        auto* rawUk = static_cast<RowData*>(mapKeySer->deserialize(keyInput));
+        UK uk = static_cast<RowData*>(rawUk)->copy();
+
+        UV uv = nullptr;
+        if (!isMapValNull) {
+            uv = static_cast<UV>(mapValSer->deserialize(valInput));
+        }
+
+        auto* kvMap = table->get(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs));
+        if (kvMap == nullptr) {
+            kvMap = new emhash7::HashMap<UK, UV>();
+            (*kvMap)[uk] = uv;
+            table->put(*static_cast<K*>(rawKey), keyGroupId_, *static_cast<VoidNamespace*>(rawNs), kvMap);
+        } else {
+            (*kvMap)[uk] = uv;
+        }
     } else {
         INFO_RELEASE(
             "HeapRestoreKVState: Error: unsupported MAP type combination (keyId="

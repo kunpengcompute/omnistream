@@ -343,7 +343,7 @@ if  [[ $# -gt 0 ]]; then
             ;;
         -c|--cpp)
             # Build C++ dependency
-            build_rdkafka
+            # build_rdkafka
             # Build C++ project (implement this function)
             echo "Building C++ project..."
 	          build_cpp $2 "OFF"
@@ -351,13 +351,13 @@ if  [[ $# -gt 0 ]]; then
         -j|--java)
             ;;
         -u|--unit-test)
-            build_rdkafka
+            # build_rdkafka
             build_cpp coverage "ON"
             run_test_with_mode coverage
             ;;
         -a|--all)
             # Build C++, Java, dependencies, no need to build googletest dependency
-            build_rdkafka
+            # build_rdkafka
             build_cpp $2 "OFF"
             ;;
         -g|--gccopt)

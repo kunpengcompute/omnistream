@@ -7,7 +7,12 @@
 #include "state/memory/ByteStreamStateHandle.h"
 #include "state/filesystem/RelativeFileStateHandle.h"
 #include "typeinfo/TypeInfoFactory.h"
+#include "core/typeutils/MapSerializer.h"
+#include "jni/bridge/UpdatableTopNStateSchema.h"
+#include "table/typeutils/RowDataIntPairSerializer.h"
+#include "table/typeutils/RowDataSerializer.h"
 #include <limits>
+#include <memory>
 
 enum class StreamStateHandleType {
     Unknown,
@@ -757,6 +762,78 @@ TypeInformation* CreateTypeInfoIfValid(
     }
 }
 
+namespace {
+// UPDATABLE_TOPN_STATE_NAME is provided by RowDataIntPairSerializer.h (single source
+// of truth shared with UpdatableTopNFunction's state registration).
+
+// Rebuilds UpdatableTopNFunction's "data-state-with-update" MapState value
+// serializer as the native RowDataIntPairSerializer so that the heap/rocksdb
+// restore can dispatch on ROW_INT_PAIR_BK. On the wire the value is a Flink
+// TupleSerializer<Tuple2<RowData, Integer>> (field0 = RowDataSerializer,
+// field1 = IntSerializer); only the native in-memory representation differs.
+TypeSerializer* BuildUpdatableTopNValueMapSerializer(
+    const nlohmann::json& stateSerializerJson,
+    const std::string& stateName,
+    bool tolerateUnsupportedSerializer)
+{
+    // Validate the full serializer schema before doing anything. The state name alone
+    // is not sufficient: a legitimate state that merely shares the name (e.g.
+    // MapState<Int, Int>) must fall back to the generic restore path instead of being
+    // rejected, and a different Tuple2 variant (e.g. Tuple2<RowData, Long>) must not be
+    // silently decoded with the wrong Int layout. On any mismatch we return nullptr
+    // unconditionally so convertResult() takes the generic path.
+    if (!updatable_topn_state::Matches(stateSerializerJson)) {
+        INFO_RELEASE(
+            "UpdatableTopN state name matched but serializer schema differs, falling back to generic restore, state="
+            << stateName);
+        return nullptr;
+    }
+    try {
+        const auto& state = stateSerializerJson;
+        const auto& valueJson = state.at(SerializerJsonInfo::VALUE_SERIALIZER_KEY);
+        // Recover the full row logical type (not just the arity) so the restored value
+        // serializer carries the same type information as the operator's two-argument
+        // serializer. This removes the dependency on open() re-registering the state
+        // before the next snapshot: even if a backend keeps this restored meta info
+        // (see RocksdbKeyedStateBackend), toJson() can still materialize a
+        // Flink-compatible TupleSerializer<Tuple2<RowData, Integer>>.
+        nlohmann::json rowJson = valueJson.at("fieldSerializers").at(0);
+        // Tolerate both JSON dialects: the restore path (Java->C++) nests objects,
+        // while the C++ writer dialect may embed the field serializer as a string.
+        if (rowJson.is_string()) {
+            rowJson = nlohmann::json::parse(rowJson.get<std::string>());
+        }
+        const auto& fieldsJson = rowJson.at("logicalType").at("fields");
+        const int arity = static_cast<int>(fieldsJson.size());
+
+        // RowDataSerializer copies the RowType, so the temporary can be freed immediately.
+        std::unique_ptr<omnistream::RowType> rowType(TypeInfoFactory::createRowTypeFromFields(fieldsJson));
+        std::unique_ptr<RowDataSerializer> metaRowSerializer(new RowDataSerializer(rowType.get()));
+        std::unique_ptr<RowDataIntPairSerializer> pairSerializer(
+            new RowDataIntPairSerializer(arity, metaRowSerializer.release()));
+
+        // Build the key type only after the value side is validated, so a failed/raised
+        // build never leaks a half-constructed key TypeInformation.
+        auto* keyTypeInfo = CreateTypeInfoIfValid(
+            state.at(SerializerJsonInfo::KEY_SERIALIZER_KEY),
+            stateName,
+            SerializerJsonInfo::KEY_SERIALIZER_KEY,
+            tolerateUnsupportedSerializer);
+        if (keyTypeInfo == nullptr) {
+            return nullptr;
+        }
+        return new MapSerializer(keyTypeInfo->getTypeSerializer(), pairSerializer.release());
+    } catch (const std::exception& e) {
+        // Schema matched but building failed (e.g. unusual logical type). Fall back to
+        // the generic restore path instead of failing the whole restore.
+        INFO_RELEASE(
+            "UpdatableTopN schema matched but serializer build failed, falling back, state="
+            << stateName << ", reason=" << e.what());
+        return nullptr;
+    }
+}
+} // namespace
+
 std::vector<StateMetaInfoSnapshot> convertResult(const std::string& cppResult, bool tolerateUnsupportedSerializer)
 {
     // reconstruct std::vector<StateMetaInfoSnapshot>
@@ -805,14 +882,26 @@ std::vector<StateMetaInfoSnapshot> convertResult(const std::string& cppResult, b
             }
             if (serializers.contains(SerializerJsonInfo::STATE_SERIALIZER_KEY) &&
                 serializers.at(SerializerJsonInfo::STATE_SERIALIZER_KEY).is_object()) {
-                auto stateSerializer = CreateTypeInfoIfValid(
-                    serializers.at(SerializerJsonInfo::STATE_SERIALIZER_KEY),
-                    stateName,
-                    SerializerJsonInfo::STATE_SERIALIZER_KEY,
-                    tolerateUnsupportedSerializer);
-                if (stateSerializer != nullptr) {
+                TypeSerializer* updatableTopNValueSerializer = nullptr;
+                if (stateName == UPDATABLE_TOPN_STATE_NAME) {
+                    updatableTopNValueSerializer = BuildUpdatableTopNValueMapSerializer(
+                        serializers.at(SerializerJsonInfo::STATE_SERIALIZER_KEY),
+                        stateName,
+                        tolerateUnsupportedSerializer);
+                }
+                if (updatableTopNValueSerializer != nullptr) {
                     tmpSerializers.emplace(
-                        StateMetaInfoSnapshot::VALUE_SERIALIZER_KEY, stateSerializer->getTypeSerializer());
+                        StateMetaInfoSnapshot::VALUE_SERIALIZER_KEY, updatableTopNValueSerializer);
+                } else {
+                    auto stateSerializer = CreateTypeInfoIfValid(
+                        serializers.at(SerializerJsonInfo::STATE_SERIALIZER_KEY),
+                        stateName,
+                        SerializerJsonInfo::STATE_SERIALIZER_KEY,
+                        tolerateUnsupportedSerializer);
+                    if (stateSerializer != nullptr) {
+                        tmpSerializers.emplace(
+                            StateMetaInfoSnapshot::VALUE_SERIALIZER_KEY, stateSerializer->getTypeSerializer());
+                    }
                 }
             } else if (serializers.contains(SerializerJsonInfo::STATE_SERIALIZER_KEY)) {
                 std::string error =

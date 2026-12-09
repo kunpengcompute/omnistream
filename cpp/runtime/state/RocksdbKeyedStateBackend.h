@@ -84,6 +84,22 @@ public:
     // Originally used to create an internal state, not necessary here
     uintptr_t createOrUpdateInternalState(TypeSerializer* namespaceSerializer, StateDescriptor* stateDesc) override;
 
+    // Registers (or refreshes) one kvStateInformation entry for stateName so that the
+    // stored meta info always advertises the *current* state descriptor's serializers.
+    // When a state was restored, the entry already exists and holds the serializer
+    // reconstructed from the checkpoint metadata (which may be metadata-less, e.g. the
+    // UpdatableTopN RowDataIntPairSerializer built by the restore bridge). Reusing that
+    // stale meta info would make the next checkpoint/savepoint fail when it materializes
+    // the serializer JSON, so the existing entry must be rebuilt from the passed-in
+    // serializers (keeping only the column family handle). Exposed as static so it can
+    // be covered by a focused regression test.
+    static void registerKvStateInfoEntry(
+        std::unordered_map<std::string, std::shared_ptr<RocksDbKvStateInfo>>* kvStateInformation,
+        StateDescriptor* stateDesc,
+        const std::string& stateName,
+        TypeSerializer* namespaceSerializer,
+        TypeSerializer* stateSerializer);
+
     ~RocksdbKeyedStateBackend() override
     {
         RocksdbKeyedStateBackend<K>::dispose();
@@ -848,32 +864,34 @@ RocksdbMapState<K, N, UK, UV>* RocksdbKeyedStateBackend<K>::createOrUpdateIntern
 }
 
 template <typename K>
+void RocksdbKeyedStateBackend<K>::registerKvStateInfoEntry(
+    std::unordered_map<std::string, std::shared_ptr<RocksDbKvStateInfo>>* kvStateInformation,
+    StateDescriptor* stateDesc,
+    const std::string& stateName,
+    TypeSerializer* namespaceSerializer,
+    TypeSerializer* stateSerializer)
+{
+    rocksdb::ColumnFamilyHandle* columnFamilyHandle = nullptr;
+    auto it = kvStateInformation->find(stateName);
+    if (it != kvStateInformation->end()) {
+        // Restored state: keep the column family handle but discard the restored meta
+        // info. Replacing with the current serializers (instead of reusing the old
+        // metaInfo_) is required so the next snapshot advertises a serializer that can
+        // produce Flink-compatible metadata.
+        columnFamilyHandle = it->second->columnFamilyHandle_;
+    }
+    auto metaInfo = std::make_shared<RegisteredKeyValueStateBackendMetaInfo>(
+        stateDesc->getType(), stateName, namespaceSerializer, stateSerializer);
+    auto rocksDbKvStateInfo = std::make_shared<RocksDbKvStateInfo>(columnFamilyHandle, metaInfo);
+    kvStateInformation->insert_or_assign(stateName, rocksDbKvStateInfo);
+}
+
+template <typename K>
 void RocksdbKeyedStateBackend<K>::registerKvStateInformation(
     StateDescriptor* stateDesc, TypeSerializer* namespaceSerializer, TypeSerializer* stateSerializer)
 {
-    auto it = kvStateInformation_->find(stateDesc->getName());
-    if (it != kvStateInformation_->end()) {
-        auto rocksDbKvStateInfo = it->second;
-        auto newRocksDbKvStateInfo = std::make_shared<RocksDbKvStateInfo>(
-            rocksDbKvStateInfo->columnFamilyHandle_, rocksDbKvStateInfo->metaInfo_);
-        kvStateInformation_->emplace(stateDesc->getName(), newRocksDbKvStateInfo);
-    } else {
-        auto metaInfo = std::make_shared<RegisteredKeyValueStateBackendMetaInfo>(
-            stateDesc->getType(), stateDesc->getName(), namespaceSerializer, stateSerializer);
-        auto rocksDbKvStateInfo = std::make_shared<RocksDbKvStateInfo>(nullptr, metaInfo);
-        kvStateInformation_->emplace(stateDesc->getName(), rocksDbKvStateInfo);
-    }
-    auto stateWithVb = stateDesc->getName() + "vb";
-    auto itVb = kvStateInformation_->find(stateWithVb);
-    if (itVb != kvStateInformation_->end()) {
-        auto rocksDbKvStateInfo = itVb->second;
-        auto newRocksDbKvStateInfo = std::make_shared<RocksDbKvStateInfo>(
-            rocksDbKvStateInfo->columnFamilyHandle_, rocksDbKvStateInfo->metaInfo_);
-        kvStateInformation_->emplace(stateWithVb, newRocksDbKvStateInfo);
-    } else {
-        auto metaInfo = std::make_shared<RegisteredKeyValueStateBackendMetaInfo>(
-            stateDesc->getType(), stateWithVb, namespaceSerializer, stateSerializer);
-        auto rocksDbKvStateInfo = std::make_shared<RocksDbKvStateInfo>(nullptr, metaInfo);
-        kvStateInformation_->emplace(stateWithVb, rocksDbKvStateInfo);
-    }
+    registerKvStateInfoEntry(
+        kvStateInformation_, stateDesc, stateDesc->getName(), namespaceSerializer, stateSerializer);
+    registerKvStateInfoEntry(
+        kvStateInformation_, stateDesc, stateDesc->getName() + "vb", namespaceSerializer, stateSerializer);
 }

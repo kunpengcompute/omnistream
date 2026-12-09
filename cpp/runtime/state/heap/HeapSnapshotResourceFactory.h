@@ -28,6 +28,7 @@
 #include "runtime/state/heap/HeapPriorityQueueSnapshotRestoreWrapperBase.h"
 #include "table/data/RowData.h"
 #include "table/runtime/operators/window/TimeWindow.h"
+#include "table/typeutils/RowDataIntPairSerializer.h"
 
 /**
  * Builds the synchronous Heap snapshot resources for checkpoint/savepoint.
@@ -399,6 +400,15 @@ private:
                                 std::make_unique<HeapSingleStateIterator<K, VoidNamespace, S>>(
                                     table, kvStateId, preparedData.keyGroupPrefixBytes));
                         }
+                    } else if (keyId == BackendDataType::ROW_BK && valueId == BackendDataType::ROW_INT_PAIR_BK) {
+                        // UpdatableTopNFunction "data-state-with-update":
+                        // MapState<rowKey RowData*, Tuple2-equivalent RowDataIntPair*>.
+                        using S = emhash7::HashMap<RowData*, RowDataIntPair*>*;
+                        auto* table = reinterpret_cast<CopyOnWriteStateTable<K, VoidNamespace, S>*>(stateTablePtr);
+                        preparedData.metaInfoSnapshots.push_back(table->getMetaInfo()->snapshot());
+                        preparedData.stateIterators.push_back(
+                            std::make_unique<HeapSingleStateIterator<K, VoidNamespace, S>>(
+                                table, kvStateId, preparedData.keyGroupPrefixBytes));
                     } else if (
                         (keyId == BackendDataType::OBJECT_BK || keyId == BackendDataType::POJO_BK) &&
                         (valueId == BackendDataType::OBJECT_BK || valueId == BackendDataType::POJO_BK)) {

@@ -799,6 +799,11 @@ void HeapKeyedStateBackendBuilder<K>::restoreEntryToHeap(
         } else if (mapKeyId == BackendDataType::ROW_BK && mapValId == BackendDataType::ROW_LIST_BK) {
             addMapEntryToStateTable<RowData*, std::vector<RowData*>*>(
                 backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
+        } else if (mapKeyId == BackendDataType::ROW_BK && mapValId == BackendDataType::ROW_INT_PAIR_BK) {
+            // UpdatableTopNFunction "data-state-with-update":
+            // MapState<rowKey RowData*, Tuple2-equivalent RowDataIntPair*>.
+            addMapEntryToStateTable<RowData*, RowDataIntPair*>(
+                backend, info, keyGroupId, rawKey, rawNs, mapKeySer, mapValSer, keyInput, valInput);
         } else {
             INFO_RELEASE(
                 "Error:HeapKeyedStateBackendBuilder: unsupported MAP restore type key=" << mapKeyId
