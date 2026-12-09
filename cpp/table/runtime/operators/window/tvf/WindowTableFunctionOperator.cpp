@@ -58,7 +58,6 @@ std::pair<int64_t, bool> ReadInt64TimeCell(omniruntime::vec::BaseVector* vec, in
             THROW_LOGIC_EXCEPTION("WindowTableFunction: unsupported time column encoding "
                 << static_cast<int>(vec->GetEncoding()));
     }
-    return {0, true};
 }
 } // namespace
 
@@ -83,22 +82,6 @@ WindowTableFunctionOperator::WindowTableFunctionOperator(const nlohmann::json& c
     isEventTime_ = config.value("timeType", std::string("event")) == "event";
     rowtimeIndex_ = config.contains("timeAttributeIndex") ? config["timeAttributeIndex"].get<int64_t>() : -1;
     shiftTimeZone_ = config.value("shiftTimeZone", std::string("UTC"));
-
-    // windowType 由 Java 规划侧权威下发（对应 Flink createWindowAssigner 的分派决策），
-    // 此处仅按权威字段实例化对应 assigner，不再解析 window 计划字符串。
-    const std::string windowType = config.at("windowType").get<std::string>();
-    const int64_t offset = config.contains("windowOffset") ? config["windowOffset"].get<int64_t>() : 0;
-    if (windowType == "TUMBLE") {
-        windowAssigner_ = new TumblingWindowAssigner(config.at("windowSize").get<int64_t>(), offset, isEventTime_);
-    } else if (windowType == "HOP") {
-        windowAssigner_ = new SlidingWindowAssigner(config.at("windowSize").get<int64_t>(),
-            config.at("windowSlide").get<int64_t>(), offset, isEventTime_);
-    } else if (windowType == "CUMULATE") {
-        windowAssigner_ = new CumulativeWindowAssigner(config.at("maxSize").get<int64_t>(),
-            config.at("step").get<int64_t>(), offset, isEventTime_);
-    } else {
-        THROW_LOGIC_EXCEPTION("Unsupported window type: " + windowType);
-    }
 
     if (isEventTime_ && rowtimeIndex_ < 0) {
         THROW_LOGIC_EXCEPTION("Event time WindowTableFunction requires timeAttributeIndex >= 0");
@@ -168,6 +151,24 @@ WindowTableFunctionOperator::WindowTableFunctionOperator(const nlohmann::json& c
     } else if (outputTypeIds_[inputColCount + 2] != omniruntime::type::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE) {
         THROW_LOGIC_EXCEPTION(
             "WindowTableFunction processing-time window_time must be TIMESTAMP_LTZ(3)");
+    }
+
+    // windowType 由 Java 规划侧权威下发（对应 Flink createWindowAssigner 的分派决策），
+    // 此处仅按权威字段实例化对应 assigner，不再解析 window 计划字符串。
+    // 放到最后分配：确保上面的校验一旦抛异常，windowAssigner_ 尚未分配，
+    // 避免构造失败路径下（析构函数不会执行）windowAssigner_ 内存泄漏。
+    const std::string windowType = config.at("windowType").get<std::string>();
+    const int64_t offset = config.contains("windowOffset") ? config["windowOffset"].get<int64_t>() : 0;
+    if (windowType == "TUMBLE") {
+        windowAssigner_ = new TumblingWindowAssigner(config.at("windowSize").get<int64_t>(), offset, isEventTime_);
+    } else if (windowType == "HOP") {
+        windowAssigner_ = new SlidingWindowAssigner(config.at("windowSize").get<int64_t>(),
+            config.at("windowSlide").get<int64_t>(), offset, isEventTime_);
+    } else if (windowType == "CUMULATE") {
+        windowAssigner_ = new CumulativeWindowAssigner(config.at("maxSize").get<int64_t>(),
+            config.at("step").get<int64_t>(), offset, isEventTime_);
+    } else {
+        THROW_LOGIC_EXCEPTION("Unsupported window type: " + windowType);
     }
 }
 
