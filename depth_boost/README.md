@@ -1,6 +1,6 @@
 # depth_boost 构建、部署与配置
 
-唯一的发行产物是 `dist/boostkit-omnistream-depth-boost.jar`。同一个 JAR 包含两个独立启用的模块。
+唯一的发行产物是 `dist/000-boostkit-omnistream-depth-boost.jar`。同一个 JAR 包含两个独立启用的模块。
 
 | 模块 | 用途 | 启用方式 |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ bash depth_boost/build.sh
 将发行 JAR 复制到每个运行 Flink 进程的节点上的 `$FLINK_HOME/lib/`，然后重启这些 Flink 进程。
 
 ```bash
-cp depth_boost/dist/boostkit-omnistream-depth-boost.jar "$FLINK_HOME/lib/"
+cp depth_boost/dist/000-boostkit-omnistream-depth-boost.jar "$FLINK_HOME/lib/"
 ```
 
 标准 Flink 1.16.3 启动脚本会将 `lib/` 中的普通 JAR 放在 `flink-dist*.jar` 前面，Flink 因而会优先加载本 JAR 提供的同名类。自定义启动脚本也需要保持这个 classpath 顺序。该模块无需 `-javaagent` 或配置项。 [Flink 1.16.3 启动脚本](https://github.com/apache/flink/blob/release-1.16.3/flink-dist/src/main/flink-bin/bin/config.sh#L19-L43)
@@ -38,7 +38,7 @@ cp depth_boost/dist/boostkit-omnistream-depth-boost.jar "$FLINK_HOME/lib/"
 需要函数替换时，在 `$FLINK_HOME/conf/flink-conf.yaml` 中为目标 JVM 指定同一个 JAR。以下示例假定 Flink 安装在 `/opt/flink`，会替换 `CleanJob.buildIndex` 方法体中的无参 `String.toLowerCase()` 调用，以及 `CleanJob.validatePayload` 方法体中的 `org.apache.commons.lang3.StringUtils.isBlank(CharSequence)` 调用。按实际安装路径、类名和方法名调整后重启相关进程。
 
 ```yaml
-env.java.opts: "-javaagent:/opt/flink/lib/boostkit-omnistream-depth-boost.jar -Dagent.targets=com.demo.pipeline.CleanJob -Dagent.lowerMethods=buildIndex -Dagent.blankMethods=validatePayload"
+env.java.opts: "-javaagent:/opt/flink/lib/000-boostkit-omnistream-depth-boost.jar -Dagent.targets=com.demo.pipeline.CleanJob -Dagent.lowerMethods=buildIndex -Dagent.blankMethods=validatePayload"
 ```
 
 | JVM 属性 | 说明 |
