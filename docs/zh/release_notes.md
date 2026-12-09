@@ -1,4 +1,4 @@
-# 版本说明书
+# OmniStream 版本说明书
 
 ## 版本配套说明
 
@@ -16,7 +16,7 @@
 |项目| 版本                                                                                                                                                           |
 |--|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 |操作系统| openEuler 22.03 LTS SP4 |
-|JDK| 毕昇JDK 17（建议使用毕昇JDK 17.0.18-b13）        |
+|JDK| 毕昇 JDK 17（推荐 17.0.18-b13）                    |
 |Flink| 1.16.3                                     |
 |Docker| 19.03.15          |
 |Nexmark| v0.3.0                                                                                                                                                       |
@@ -43,16 +43,16 @@
 
 ### 更新说明
 
-V1.5.0扩充了算子、表达式、connector以及一些其他功能，并针对Source、Sink所在Task不支持的场景，增加了Task级别回退的配置项。
+V1.5.0扩充了算子、表达式和连接器，新增了算子粒度metrics、CSV格式的filesystem connector，以及WindowJoin/WindowAggregate/GroupWindowAggregate/GroupAggregate算子通过savepoint与Flink进行作业切换等特性，并针对Source、Sink不支持native化的场景，增加了Task级别回退的配置项。
 
 #### 新增特性
 
 - SQL场景下，支持Correlate算子。
 - SQL场景下，支持Calc、Correlate算子的算子粒度metrics：numRecordsIn、numRecordsInPerSecond、numRecordsOut、numRecordsOutPerSecond、numBytesIn、numBytesInPerSecond、numBytesOut、numBytesOutPerSecond。
 - SQL场景下，支持CSV格式的filesystem connector。
-- SQL场景下，支持通过配置项`omni.task-fallback.source-sink.enabled`启用Source、Sink的Task级别回退。
+- SQL场景下，支持通过配置项`omni.task-fallback.source-sink.enabled`启用Source、Sink的Task级别回退，取值为`true`或`false`，默认值为`false`。开启后，不支持native化的Source或Sink所在的Task回退为Flink原生执行，其余Task仍以native化方式执行。配置方法请参见[配置指南](./config_guide.md)。
 - SQL场景下，支持IS TRUE、IS NOT TRUE、IS FALSE、IS NOT FALSE、IS NULL、IS NOT NULL表达式。
-- SQL场景下，支持配置数据源的空闲超时时间（`table.exec.source.idle-timeout`）。
+- SQL场景下，支持配置数据源的空闲超时时间（`table.exec.source.idle-timeout`，取值为时间长度，如`10 s`表示10秒；默认值为`0 ms`，表示不启用）。
 - SQL场景下，支持WindowJoin/WindowAggregate/GroupWindowAggregate/GroupAggregate算子通过canonical格式的savepoint与Flink进行作业切换。
 
 #### 修改特性
@@ -108,7 +108,7 @@ V1.3.0扩展了SQL场景下的算子、内置函数和数据类型支持，并�
 
 - Calc算子支持UDF函数注册，Calc算子支持JSON_VALUE、JSON_QUERY、COALESCE、PROCTIME_MATERIALIZE、CHAR_LENGTH、TO_TIMESTAMP_LTZ内置函数。
 - Calc算子支持INTEGER、TIMESTAMP_WITH_LOCAL_TIMEZONE(3)数据类型。
-- 在SQL场景中，支持WindowAgg、WindowJoin算子。
+- SQL场景下，支持WindowAgg、WindowJoin算子。
 
 #### 修改特性
 
@@ -161,7 +161,7 @@ V1.1.0增强SQL算子回退能力，并完善DataStream KeyedCoProcess算子的c
 
 #### 新增特性
 
-- SQL：新增支持task级别算子回退机制。
+- SQL：新增支持Task级别算子回退机制。
 - DataStream：KeyedCoProcess算子支持checkpoint、restore。
 
 #### 修改特性
@@ -220,7 +220,7 @@ DataStream
 
 | 文档名称               | 内容简介                                | 交付形式 |
 |--------------------|-------------------------------------|------|
-| 《OmniStream 版本说明书》 | 提供OmniStream的版本更新内容与发布说明            | 开源仓  |
+| 《OmniStream 版本说明书》 | 提供OmniStream的版本更新内容与发布说明。           | 开源仓  |
 | 《OmniStream 快速入门》  | 提供OmniStream的快速上手教程，帮助用户快速了解和使用该组件。 | 开源仓  |
 | 《OmniStream 编译指南》  | 提供OmniStream的编译指导。                  | 开源仓  |
 | 《OmniStream 安装指南》  | 提供OmniStream的安装部署指导。                | 开源仓  |
@@ -229,10 +229,10 @@ DataStream
 
 ### 获取文档的方法
 
-您可以通过访问[开源仓](https://gitcode.com/openeuler/OmniStream)浏览和获取相关文档。
+可以通过访问[开源仓](https://gitcode.com/openeuler/OmniStream)浏览和获取相关文档。
 
 ## 修订记录
 
 | 文档版本 | 发布日期 | 修改说明 |
 | --- | --- | --- |
-| 01 | 2026-09-30 | 第一次正式发布。 |
+| 01 | 2026-12-30 | 第一次正式发布。 |

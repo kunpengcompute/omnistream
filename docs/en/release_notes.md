@@ -14,12 +14,12 @@
 </tr>
 <tr id="row237mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p239mcpsimp"><a name="p239mcpsimp"></a><a name="p239mcpsimp"></a>Product Version</p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p241mcpsimp"><a name="p241mcpsimp"></a><a name="p241mcpsimp"></a>26.1.RC1</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p241mcpsimp"><a name="p241mcpsimp"></a><a name="p241mcpsimp"></a>26.3.0</p>
 </td>
 </tr>
 <tr id="row242mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p244mcpsimp"><a name="p244mcpsimp"></a><a name="p244mcpsimp"></a>Software Name and Version</p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p138515418112"><a name="p138515418112"></a><a name="p138515418112"></a>OmniStream 1.3.0</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p138515418112"><a name="p138515418112"></a><a name="p138515418112"></a>OmniStream 1.5.0</p>
 </td>
 </tr>
 </tbody>
@@ -141,6 +141,12 @@ The software package, release documents, and product documents have been scanned
 </tr>
 </tbody>
 </table>
+
+## V1.5.0
+
+OmniStream 1.5.0 adds SQL Correlate, operator-level metrics for Calc and Correlate, CSV support in the filesystem connector, task-level fallback for unsupported sources and sinks, additional Boolean and NULL predicates, and configurable source idle timeout. It also expands Flink-compatible savepoint job switching to WindowJoin, WindowAggregate, GroupWindowAggregate, and GroupAggregate.
+
+See the [Chinese release notes](../zh/release_notes.md#v150) for the complete V1.5.0 feature list.
 
 ## V1.3.0<a name="ZH-CN_TOPIC_0000002518563132"></a>
 
