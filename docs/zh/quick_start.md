@@ -192,6 +192,13 @@ rpm -q wget findutils unzip libXext libX11 libXrender libXtst libXi
     wget --no-check-certificate https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar
     ```
 
+    如访问Maven中央仓库速度较慢，可改用华为云镜像下载。
+
+    ```bash
+    wget --no-check-certificate https://repo.huaweicloud.com/repository/maven/org/json/json/20240303/json-20240303.jar
+    wget --no-check-certificate https://repo.huaweicloud.com/repository/maven/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar
+    ```
+
 3. 检查依赖是否下载成功。
 
     ```bash
