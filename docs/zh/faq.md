@@ -65,8 +65,8 @@ env.java.opts.taskmanager: -XX:+UseG1GC
 
 ### 结论、解决方案及效果
 
-- Flink可通过配置数据源空闲超时时间，在Source长时间无数据输入后将其标记为Idle，使该输入暂时不参与Watermark计算，
-从而避免阻塞整体Watermark推进，但当前OmniStream暂不支持该能力，见[约束与限制](../../README.md#约束与限制)。
+- 可通过配置数据源空闲超时时间（`table.exec.source.idle-timeout`），在Source长时间无数据输入后将其标记为Idle，使该输入暂时不参与Watermark计算，
+从而避免阻塞整体Watermark推进。
 
 - 使用Kafka数据源且作业包含依赖Watermark触发的Window算子时，应避免Source算子出现无Kafka分区可消费的情况。
 建议重新创建Kafka topic，并将topic分区数设置为大于等于Kafka Source算子并行度的值，确保每个Source并行实例均能够分配到至少一个Kafka分区。
