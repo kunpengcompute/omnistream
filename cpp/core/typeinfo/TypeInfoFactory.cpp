@@ -167,6 +167,32 @@ TypeInformation* TypeInfoFactory::createInternalTypeInfoOfRow(const json& fields
     return typeInfo;
 }
 
+omnistream::RowType* TypeInfoFactory::createRowTypeFromFields(const json& fields)
+{
+    if (!fields.is_array()) {
+        THROW_LOGIC_EXCEPTION("fields type is not JSON Array:" + fields.dump(2));
+    }
+    std::vector<omnistream::RowField> rowFields;
+    int fieldIndex = 0;
+    for (const auto& field : fields) {
+        const std::string name = field.value("name", "f" + std::to_string(fieldIndex));
+        const std::string description = field.value("description", "");
+        if (!field.contains("fieldType") || !field.at("fieldType").is_object()) {
+            THROW_LOGIC_EXCEPTION("row field is missing fieldType: " + field.dump(2));
+        }
+        const json& fieldType = field.at("fieldType");
+        if (!fieldType.contains("type") || !fieldType.at("type").is_string()) {
+            THROW_LOGIC_EXCEPTION("row field type is missing 'type': " + fieldType.dump(2));
+        }
+        const std::string type = fieldType.at("type").get<std::string>();
+        const auto typeId = LogicalType::flinkTypeToOmniTypeId(type);
+        LogicalType* logicalType = BasicLogicalType::getTypeBy(typeId, fieldType);
+        rowFields.emplace_back(name, logicalType, description);
+        ++fieldIndex;
+    }
+    return new omnistream::RowType(true, rowFields);
+}
+
 omnistream::RowType* TypeInfoFactory::createRowType(const std::vector<omniruntime::type::DataTypeId>* inputRowType)
 {
     //    auto *typeInfo = new std::vector<RowField>();

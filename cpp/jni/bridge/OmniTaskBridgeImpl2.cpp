@@ -8,8 +8,11 @@
 #include "state/filesystem/RelativeFileStateHandle.h"
 #include "typeinfo/TypeInfoFactory.h"
 #include "core/typeutils/MapSerializer.h"
+#include "jni/bridge/UpdatableTopNStateSchema.h"
 #include "table/typeutils/RowDataIntPairSerializer.h"
+#include "table/typeutils/RowDataSerializer.h"
 #include <limits>
+#include <memory>
 
 enum class StreamStateHandleType {
     Unknown,
@@ -773,56 +776,61 @@ TypeSerializer* BuildUpdatableTopNValueMapSerializer(
     const std::string& stateName,
     bool tolerateUnsupportedSerializer)
 {
-    if (!stateSerializerJson.is_object() ||
-        !stateSerializerJson.contains(SerializerJsonInfo::KEY_SERIALIZER_KEY) ||
-        !stateSerializerJson.contains(SerializerJsonInfo::VALUE_SERIALIZER_KEY)) {
+    // Validate the full serializer schema before doing anything. The state name alone
+    // is not sufficient: a legitimate state that merely shares the name (e.g.
+    // MapState<Int, Int>) must fall back to the generic restore path instead of being
+    // rejected, and a different Tuple2 variant (e.g. Tuple2<RowData, Long>) must not be
+    // silently decoded with the wrong Int layout. On any mismatch we return nullptr
+    // unconditionally so convertResult() takes the generic path.
+    if (!updatable_topn_state::Matches(stateSerializerJson)) {
+        INFO_RELEASE(
+            "UpdatableTopN state name matched but serializer schema differs, falling back to generic restore, state="
+            << stateName);
         return nullptr;
     }
-    auto* keyTypeInfo = CreateTypeInfoIfValid(
-        stateSerializerJson.at(SerializerJsonInfo::KEY_SERIALIZER_KEY),
-        stateName,
-        SerializerJsonInfo::KEY_SERIALIZER_KEY,
-        tolerateUnsupportedSerializer);
-    if (keyTypeInfo == nullptr) {
-        return nullptr;
-    }
-    const auto& valueJson = stateSerializerJson.at(SerializerJsonInfo::VALUE_SERIALIZER_KEY);
-    // Derive the row arity directly from the ROW logical type instead of building a
-    // throwaway TypeInformation (which would leak both the InternalTypeInfo wrapper
-    // and its RowDataSerializer, since InternalTypeInfo's default destructor does not
-    // own the raw typeSerializer pointer). This is the same structure consumed by
-    // TypeInfoFactory::createInternalTypeInfoOfRow.
-    int arity = 0;
-    if (valueJson.contains("fieldSerializers") && valueJson.at("fieldSerializers").is_array() &&
-        !valueJson.at("fieldSerializers").empty()) {
+    try {
+        const auto& state = stateSerializerJson;
+        const auto& valueJson = state.at(SerializerJsonInfo::VALUE_SERIALIZER_KEY);
+        // Recover the full row logical type (not just the arity) so the restored value
+        // serializer carries the same type information as the operator's two-argument
+        // serializer. This removes the dependency on open() re-registering the state
+        // before the next snapshot: even if a backend keeps this restored meta info
+        // (see RocksdbKeyedStateBackend), toJson() can still materialize a
+        // Flink-compatible TupleSerializer<Tuple2<RowData, Integer>>.
         nlohmann::json rowJson = valueJson.at("fieldSerializers").at(0);
         // Tolerate both JSON dialects: the restore path (Java->C++) nests objects,
         // while the C++ writer dialect may embed the field serializer as a string.
         if (rowJson.is_string()) {
             rowJson = nlohmann::json::parse(rowJson.get<std::string>());
         }
-        try {
-            if (rowJson.is_object() && rowJson.contains("logicalType") && rowJson.at("logicalType").is_object() &&
-                rowJson.at("logicalType").contains("fields") && rowJson.at("logicalType").at("fields").is_array()) {
-                arity = static_cast<int>(rowJson.at("logicalType").at("fields").size());
-            }
-        } catch (const std::exception&) {
-            arity = 0;
+        const auto& fieldsJson = rowJson.at("logicalType").at("fields");
+        const int arity = static_cast<int>(fieldsJson.size());
+
+        // RowDataSerializer copies the RowType, so the temporary can be freed immediately.
+        std::unique_ptr<omnistream::RowType> rowType(TypeInfoFactory::createRowTypeFromFields(fieldsJson));
+        std::unique_ptr<RowDataSerializer> metaRowSerializer(new RowDataSerializer(rowType.get()));
+        std::unique_ptr<RowDataIntPairSerializer> pairSerializer(
+            new RowDataIntPairSerializer(arity, metaRowSerializer.release()));
+
+        // Build the key type only after the value side is validated, so a failed/raised
+        // build never leaks a half-constructed key TypeInformation.
+        auto* keyTypeInfo = CreateTypeInfoIfValid(
+            state.at(SerializerJsonInfo::KEY_SERIALIZER_KEY),
+            stateName,
+            SerializerJsonInfo::KEY_SERIALIZER_KEY,
+            tolerateUnsupportedSerializer);
+        if (keyTypeInfo == nullptr) {
+            return nullptr;
         }
-    }
-    if (arity <= 0) {
-        if (!tolerateUnsupportedSerializer) {
-            throw std::runtime_error("UpdatableTopN value serializer is missing the row arity, state=" + stateName);
-        }
+        return new MapSerializer(keyTypeInfo->getTypeSerializer(), pairSerializer.release());
+    } catch (const std::exception& e) {
+        // Schema matched but building failed (e.g. unusual logical type). Fall back to
+        // the generic restore path instead of failing the whole restore.
+        INFO_RELEASE(
+            "UpdatableTopN schema matched but serializer build failed, falling back, state="
+            << stateName << ", reason=" << e.what());
         return nullptr;
     }
-    // Metadata-less construction is intentional here: this instance is only used to
-    // DESERIALIZE the restored value bytes. The operator's open() re-registers the
-    // state with the type-carrying (two-argument) serializer, which overwrites this
-    // serializer in the state meta info before any snapshot; calling toJson() on a
-    // metadata-less instance would throw by design.
-    auto* pairSerializer = new RowDataIntPairSerializer(arity);
-    return new MapSerializer(keyTypeInfo->getTypeSerializer(), pairSerializer);
 }
 } // namespace
 

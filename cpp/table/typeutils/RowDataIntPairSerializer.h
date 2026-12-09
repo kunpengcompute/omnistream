@@ -69,6 +69,14 @@ public:
         metaRowSerializer_ = new RowDataSerializer(&rowType);
     }
 
+    // Takes ownership of metaRowSerializer. Used by the restore bridge to rebuild the
+    // serializer together with the full row logical type recovered from the checkpoint
+    // metadata, so toJson() is valid even before the operator re-registers the state.
+    RowDataIntPairSerializer(int numFields, RowDataSerializer* metaRowSerializer)
+        : rowSerializer_(numFields), numFields_(numFields), metaRowSerializer_(metaRowSerializer)
+    {
+    }
+
     ~RowDataIntPairSerializer() override
     {
         delete metaRowSerializer_;
