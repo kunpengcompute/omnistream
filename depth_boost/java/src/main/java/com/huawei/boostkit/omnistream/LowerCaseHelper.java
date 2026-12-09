@@ -12,13 +12,18 @@ public class LowerCaseHelper {
     private static final long CODER_OFFSET;
     /**
      * 走 JNI/SVE 路径的最小长度阈值，可用 -Dlowercase.jni.threshold 覆盖。
-     * 微基准实测（aarch64 SVE，en_US 与 zh_CN 曲线一致）：mixed 形态交叉点 56~64，
-     * JDK ≈ 6.1ns/字符（无固定开销），JNI ≈ 0.21ns/字符 + 约 300ns 调用开销，
-     * 1024 字符处 JNI 快 10.6×。默认 64：>=64 的 mixed 字符串 JNI 已不慢于 JDK。
+     * 端到端实测（aarch64 SVE，mixed ASCII，20 万条/长度、真实 Kafka 消费管线）：
+     * 真实交叉点约 768~1024 字符。低于 768 时 JNI 固定开销（两次 JNI 调用 + copy）
+     * 使其反而比 JDK 慢约 10%（64~512 区间最明显）；768~1024 持平；
+     * 大于等于 1536 开始明确受益（2048 快约 25%，4096 快约 31%）。
+     * 因此默认 1024：短串仍走 JDK（避免被 JNI 拖慢），仅超长串启用 SVE。
+     * 注：隔离微基准曾测得交叉点 56~64、1024 字符处 JNI 快 10.6×，
+     * 但真实管线中 JDK 的 String.toLowerCase 实际约 1~2ns/字符（远低于微基准 6.1ns/字符），
+     * 交叉点因此后移，以本端到端结论为准。
      * 0 或负值 = 强制 JNI，极大值 = 强制 JDK（用于对拍/压测）。
      */
     private static final int JNI_THRESHOLD =
-            Integer.getInteger("lowercase.jni.threshold", 64);
+            Integer.getInteger("lowercase.jni.threshold", 1024);
 
     static {
         // 原生库由 DepthBoostNativeLoader 统一加载，这里不再 System.loadLibrary。
