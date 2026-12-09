@@ -539,7 +539,7 @@ long OmniTask::createNativeCreditBasedSequenceNumberingViewReader(
     LOG_TRACE(" task name " << taskNameWithSubtask_ << " convert to OmniShuffleEnvironment success............");
 
     if (!omniShuffleEnv) {
-        LOG("Failed to cast shuffleEnv_ to OmniShuffleEnvironment");
+        ERROR_RELEASE("Failed to cast shuffleEnv_ to OmniShuffleEnvironment");
         return -1;
     }
     std::shared_ptr<ResultPartitionManager> resultPartitionManager = omniShuffleEnv->getResultPartitionManager();
@@ -548,7 +548,16 @@ long OmniTask::createNativeCreditBasedSequenceNumberingViewReader(
     std::shared_ptr<LocalNettyBufferPool> localNettyBufferPool;
     auto globalNettyBufferPool = omniShuffleEnv->getGlobalNettyBufferPool();
     if (globalNettyBufferPool) {
-        localNettyBufferPool = globalNettyBufferPool->createLocalPool(numOfRequiredBuffers);
+        try {
+            localNettyBufferPool = globalNettyBufferPool->createLocalPool(numOfRequiredBuffers);
+        } catch (const std::exception& e) {
+            ERROR_RELEASE("std::exception during createLocalPool: " << e.what());
+            return -1;
+        } catch (...) {
+            ERROR_RELEASE("unknown error during createLocalPool.");
+            return -1;
+        }
+
         std::lock_guard<std::mutex> lock(localNettyBufferPoolsMutex_);
         localNettyBufferPools.push_back(localNettyBufferPool);
     }
@@ -566,7 +575,7 @@ long OmniTask::createNativeCreditBasedSequenceNumberingViewReader(
         }
         if (++retryCount >= 3) {
             LOG("Failed to request subpartition view after 3 attempts");
-            INFO_RELEASE("!!!!!!!!!!! Fail to create OmniCreditBasedSequenceNumberingViewReader after 3 times ");
+            ERROR_RELEASE("!!!!!!!!!!! Fail to create OmniCreditBasedSequenceNumberingViewReader after 3 times ");
             delete reader;
             return -1;
         }
