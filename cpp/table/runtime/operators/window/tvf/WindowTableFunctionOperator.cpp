@@ -16,6 +16,7 @@
 #include "table/runtime/operators/window/assigners/SlidingWindowAssigner.h"
 #include "table/runtime/operators/window/assigners/TumblingWindowAssigner.h"
 #include "table/types/logical/LogicalType.h"
+#include "table/types/logical/LogicTypeUtils.h"
 #include "core/include/common.h"
 #include "streaming/runtime/tasks/ProcessingTimeService.h"
 
@@ -38,15 +39,29 @@ bool IsInt64TimeType(DataTypeId typeId)
 // DICT/CONST 的 TIME/TIMESTAMP 变体缺少分支，故由本算子自行处理这些列，避免依赖共享库修复。
 std::pair<int64_t, bool> ReadInt64TimeCell(omniruntime::vec::BaseVector* vec, int32_t row)
 {
+    // 先校验实际类型为 int64 承载（OMNI_LONG 或 TIME/TIMESTAMP 族），避免上游类型与声明不一致时
+    // 对非 int64 向量做 reinterpret_cast 导致越界/崩溃。
+    const DataTypeId typeId = vec->GetTypeId();
+    if (typeId != omniruntime::type::OMNI_LONG && !IsInt64TimeType(typeId)) {
+        THROW_LOGIC_EXCEPTION(
+            "WindowTableFunction: time column must be int64-backed, but got " << typeId);
+    }
     switch (vec->GetEncoding()) {
         case omniruntime::vec::OMNI_FLAT: {
             auto* flat = reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(vec);
-            return {flat->GetValue(row), flat->IsNull(row)};
+            if (flat->IsNull(row)) {
+                return {0, true};
+            }
+            return {flat->GetValue(row), false};
         }
         case omniruntime::vec::OMNI_DICTIONARY: {
             auto* dict =
                 reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::DictionaryContainer<int64_t>>*>(vec);
-            return {dict->GetValue(row), dict->IsNull(row)};
+            // 字典编码空行的 values 索引可能为 -1，先 GetValue 会越界，必须先判 IsNull。
+            if (dict->IsNull(row)) {
+                return {0, true};
+            }
+            return {dict->GetValue(row), false};
         }
         case omniruntime::vec::OMNI_ENCODING_CONST: {
             auto* constVec = reinterpret_cast<omniruntime::vec::ConstVector<int64_t>*>(vec);
@@ -110,7 +125,11 @@ WindowTableFunctionOperator::WindowTableFunctionOperator(const nlohmann::json& c
                id == omniruntime::type::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE;
     };
     auto requirePrecision3 = [](const std::string& typeStr, const std::string& role) {
-        if (typeStr.find("(3)") == std::string::npos) {
+        // 复用 LogicTypeUtils 解析精度：TIMESTAMP 缺省精度按 3，兼容不带 "(3)" 的写法，
+        // 避免误拦；显式声明为其它精度（如 (6)/(9)）仍拒绝。
+        const std::string stripped = LogicTypeUtils::stripFlinkTypeExtras(typeStr);
+        const int precision = LogicTypeUtils::optionsFromFlinkType(stripped).value("precision", 3);
+        if (precision != 3) {
             THROW_LOGIC_EXCEPTION("WindowTableFunction " << role
                 << " must be TIMESTAMP(3)/TIMESTAMP_LTZ(3), but got " << typeStr);
         }
@@ -281,15 +300,17 @@ omnistream::VectorBatch* WindowTableFunctionOperator::buildOutputBatch(
         }
     }
 
-    auto* outputBatch = new omnistream::VectorBatch(totalRows);
+    // 用 unique_ptr 贯穿构建过程做异常安全：任何中途抛异常（ReadInt64TimeCell / CopyPositionsVector /
+    // toEpochMills 等）都会自动回收已分配对象；Append 成功后再 release 移交所有权给 VectorBatch。
+    auto outputBatch = std::make_unique<omnistream::VectorBatch>(totalRows);
     const int32_t inputColCount = inputBatch->GetVectorCount();
     for (int32_t col = 0; col < inputColCount; ++col) {
         auto* inputVec = inputBatch->Get(col);
-        omniruntime::vec::BaseVector* outVec = nullptr;
+        std::unique_ptr<omniruntime::vec::BaseVector> outVec;
         // 时间列以“声明类型”为权威重建：FLAT/DICT/CONST 全覆盖，且可兜底上游把
         // TIMESTAMP 降级成 OMNI_LONG 的情况，保证输出 DataTypeId 与 Flink 声明一致。
         if (col < static_cast<int32_t>(inputTypeIds_.size()) && IsInt64TimeType(inputTypeIds_[col])) {
-            auto* rebuilt = new omniruntime::vec::Vector<int64_t>(totalRows, inputTypeIds_[col]);
+            auto rebuilt = std::make_unique<omniruntime::vec::Vector<int64_t>>(totalRows, inputTypeIds_[col]);
             for (int32_t k = 0; k < totalRows; ++k) {
                 auto cell = ReadInt64TimeCell(inputVec, positions[k]);
                 if (cell.second) {
@@ -298,20 +319,23 @@ omnistream::VectorBatch* WindowTableFunctionOperator::buildOutputBatch(
                     rebuilt->SetValue(k, cell.first);
                 }
             }
-            outVec = rebuilt;
+            outVec = std::move(rebuilt);
         } else {
             // 非时间列（LONG/DECIMAL/字符串/ARRAY/MAP/ROW 等）沿用通用复制，保留源类型。
             // 说明：OmniOperatorJIT 的 CopyPositionsVector 对 DICT/CONST 的 TIME/TIMESTAMP
             // 变体缺分支；这些列已在上面走“编码无关读取器”，不依赖共享库修复。
-            outVec = omniruntime::vec::VectorHelper::CopyPositionsVector(
-                inputVec, positions.data(), 0, totalRows);
+            outVec = std::unique_ptr<omniruntime::vec::BaseVector>(
+                omniruntime::vec::VectorHelper::CopyPositionsVector(
+                    inputVec, positions.data(), 0, totalRows));
         }
-        outputBatch->Append(outVec);
+        outputBatch->Append(outVec.release());
     }
 
-    auto* windowStartVec = new omniruntime::vec::Vector<int64_t>(totalRows, outputTypeIds_[inputColCount]);
-    auto* windowEndVec = new omniruntime::vec::Vector<int64_t>(totalRows, outputTypeIds_[inputColCount + 1]);
-    auto* windowTimeVec = new omniruntime::vec::Vector<int64_t>(totalRows, outputTypeIds_[inputColCount + 2]);
+    auto windowStartVec = std::make_unique<omniruntime::vec::Vector<int64_t>>(totalRows, outputTypeIds_[inputColCount]);
+    auto windowEndVec =
+        std::make_unique<omniruntime::vec::Vector<int64_t>>(totalRows, outputTypeIds_[inputColCount + 1]);
+    auto windowTimeVec =
+        std::make_unique<omniruntime::vec::Vector<int64_t>>(totalRows, outputTypeIds_[inputColCount + 2]);
 
     int32_t outRow = 0;
     for (int32_t i = 0; i < inputRowCount; ++i) {
@@ -323,10 +347,10 @@ omnistream::VectorBatch* WindowTableFunctionOperator::buildOutputBatch(
             ++outRow;
         }
     }
-    outputBatch->Append(windowStartVec);
-    outputBatch->Append(windowEndVec);
-    outputBatch->Append(windowTimeVec);
-    return outputBatch;
+    outputBatch->Append(windowStartVec.release());
+    outputBatch->Append(windowEndVec.release());
+    outputBatch->Append(windowTimeVec.release());
+    return outputBatch.release();
 }
 
 void WindowTableFunctionOperator::ProcessWatermark(Watermark* mark)
