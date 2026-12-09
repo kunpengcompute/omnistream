@@ -377,14 +377,14 @@ BufferBuilder* BufferWritingResultPartition::appendUnicastDataForNewRecord(void*
         buffer = unicastBufferBuilders[targetSubpartition];
         if (buffer == nullptr) {
             buffer = requestNewUnicastBufferBuilder(targetSubpartition, bytes);
-            LOG_PART("Add bufferbuilder: " << buffer.get() << " to subparition" << targetSubpartition);
+            LOG_PART("Added buffer builder for subpartition " << targetSubpartition);
             addToSubpartition(buffer, targetSubpartition, 0);
         }
         buffer->appendAndCommit(record);
     } else if (taskType == 2) {
         if (buffer == nullptr) {
             buffer = requestNewUnicastBufferBuilder(targetSubpartition, 0);
-            LOG_PART("Add bufferbuilder: " << buffer << " to subparition" << targetSubpartition);
+            LOG_PART("Added buffer builder for subpartition " << targetSubpartition);
 
             auto streamRecord = reinterpret_cast<StreamRecord*>(record);
             auto value = reinterpret_cast<ByteBuffer*>(streamRecord->getValue());
