@@ -1066,6 +1066,11 @@ StreamOperator* StreamOperatorFactory::CreateSourceOp(
             source->setDescription(opDescriptionJSON);
             // SP-INTEROP: VALUES 源与 csv/nexmark 源一致，无 managed keyed state，
             // Omni 原生格式即为 Flink 兼容。
+            // VALUES is stateless, exactly like Flink's ValuesInputFormat source: no operator
+            // state, no keyed state, no CheckpointedFunction. In a Flink-compatible savepoint
+            // this operator must contribute NO state entry. Restore must reconstruct the source
+            // and replay all tuples from the beginning. If state is ever added here, remove
+            // OmniIsCompatible and implement a dedicated adaptor.
             source->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
             return static_cast<StreamOperator*>(source);
         } else if (format == "nexmark") {

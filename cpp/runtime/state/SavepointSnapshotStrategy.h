@@ -36,6 +36,8 @@ public:
         CheckpointOptions* checkpointOptions,
         std::string keySerializer = "") override
     {
+        // Expected path for stateless sources (e.g. VALUES): an empty keyed backend must
+        // produce no keyed state handle, matching Flink's snapshot for a stateless source.
         if (savepointResources_->getMetaInfoSnapshots().empty()) {
             struct EmptySnapshotResourceSupplier : public SnapshotResultSupplier<KeyedStateHandle> {
                 std::shared_ptr<SnapshotResult<KeyedStateHandle>> get(

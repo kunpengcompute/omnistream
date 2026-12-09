@@ -190,6 +190,10 @@ RowData* VectorBatch::extractRowData(int rowIndex)
         auto typeId = col->GetTypeId();
         const int typeIdInt = static_cast<int>(typeId);
         // TIME/TIMESTAMP variants are stored as int64 millis and share the long serializer.
+        // For TIME this is byte-compatible with Flink's int32 RowData value: both Flink and
+        // Omni BinaryRowData use fixed 8-byte slots, and valid TIME (non-negative, < 2^31)
+        // leaves the high 4 bytes zero. Do not switch this to a different width without also
+        // auditing row serialization, hashing and state restore.
         if (typeId == DataTypeId::OMNI_TIME_WITHOUT_TIME_ZONE ||
             typeId == DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE ||
             typeId == DataTypeId::OMNI_TIMESTAMP_WITH_TIME_ZONE ||
