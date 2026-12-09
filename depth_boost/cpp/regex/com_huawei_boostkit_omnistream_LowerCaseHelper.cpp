@@ -129,8 +129,91 @@ void lower_sve_u8(uint8_t* data, int len)
     }
 }
 
-// 单次 JNI：SVE 扫描 + （必要时）复制小写。
-// status[0]: 0=无大写（Java 零拷贝返回原串）; 1=返回值为小写后的数组; 2=含 JDK 专属字符（Java 回退 JDK）。
+// 只扫描不复制：0=无大写; 1=有大写; 2=含 >0xFF（回退 JDK）。
+// 与原版差异：找到大写后不提前 break，继续确认剩余部分没有 >0xFF 的字符，
+// 避免前面有大写、后面才出现高字符时被误判为 status=1。
+static int scan_status(const jbyte* data, jsize nbytes, jbyte coder)
+{
+    if (coder == 1) {
+        const uint16_t* d = reinterpret_cast<const uint16_t*>(data);
+        int len = static_cast<int>(nbytes / sizeof(uint16_t));
+        bool hasUpper = false;
+        int vl = svcnth();
+        for (int i = 0; i < len; i += vl) {
+            svbool_t pg = svwhilelt_b16(i, len);
+            svuint16_t v = svld1_u16(pg, &d[i]);
+
+            // 任何 >0xFF 的 char（含 surrogate pair、4 个区间外的 BMP 大写）都按原版语义回退 JDK。
+            if (svcntp_b16(pg, svcmpgt_n_u16(pg, v, 0xFF)) > 0) {
+                return 2;
+            }
+
+            svbool_t upper = svand_b_z(pg, svcmpge_n_u16(pg, v, 'A'), svcmple_n_u16(pg, v, 'Z'));
+            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u16(pg, v, 192), svcmple_n_u16(pg, v, 4301)));
+            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u16(pg, v, 7680), svcmple_n_u16(pg, v, 11506)));
+            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u16(pg, v, 42560), svcmple_n_u16(pg, v, 42922)));
+            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u16(pg, v, 65313), svcmple_n_u16(pg, v, 65338)));
+
+            // 不能在这里 break：找到大写后仍需继续确认剩余部分没有 >0xFF 的 char。
+            if (svcntp_b16(pg, upper) > 0) {
+                hasUpper = true;
+            }
+        }
+        return hasUpper ? 1 : 0;
+    }
+
+    const uint8_t* d = reinterpret_cast<const uint8_t*>(data);
+    int vl = svcntb();
+    for (int i = 0; i < nbytes; i += vl) {
+        svbool_t pg = svwhilelt_b8(i, nbytes);
+        svuint8_t v = svld1_u8(pg, &d[i]);
+
+        svbool_t upper = svand_b_z(pg, svcmpge_n_u8(pg, v, 'A'), svcmple_n_u8(pg, v, 'Z'));
+        upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u8(pg, v, 0xC0), svcmple_n_u8(pg, v, 0xD6)));
+        upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u8(pg, v, 0xD8), svcmple_n_u8(pg, v, 0xDE)));
+        if (svcntp_b8(pg, upper) > 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// 合并版入口：只扫描不复制。Java 侧据 status 决定 零拷贝返回 / Arrays.copyOf + nativeLower / 回退 JDK。
+// 扫描期用 critical 避免 GetByteArrayElements 可能产生的整块拷贝，保持"零拷贝"语义。
+JNIEXPORT void JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper_nativeScan(
+    JNIEnv* env, jclass cls, jbyteArray value, jbyte coder, jintArray status)
+{
+    jsize nbytes = env->GetArrayLength(value);
+    jbyte* data = static_cast<jbyte*>(env->GetPrimitiveArrayCritical(value, nullptr));
+    int st = (data == nullptr) ? 2 : scan_status(data, nbytes, coder);
+    if (data != nullptr) {
+        env->ReleasePrimitiveArrayCritical(value, data, JNI_ABORT);
+    }
+    jint stJ = st;
+    env->SetIntArrayRegion(status, 0, 1, &stJ);
+}
+
+// 合并版入口：原地小写转换（Java 侧已 Arrays.copyOf，native 不分配新数组）。
+JNIEXPORT void JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper_nativeLower(
+    JNIEnv* env, jclass cls, jbyteArray valueArray, jbyte coder)
+{
+    jsize nbytes = env->GetArrayLength(valueArray);
+    jbyte* data = static_cast<jbyte*>(env->GetPrimitiveArrayCritical(valueArray, nullptr));
+    if (data == nullptr) {
+        return;
+    }
+    if (coder == 1) {
+        lower_sve_u16(reinterpret_cast<uint16_t*>(data), static_cast<int>(nbytes / sizeof(uint16_t)));
+    } else {
+        lower_sve_u8(reinterpret_cast<uint8_t*>(data), nbytes);
+    }
+    env->ReleasePrimitiveArrayCritical(valueArray, data, 0);
+}
+
+// 旧版单次 JNI 入口：保留给存量 Java 调用方使用。新版 Java 已改用 nativeScan + nativeLower，
+// 生成头不再声明此符号，必须显式 extern "C" 防止被 C++ 名字修饰，JVM 才能按短名找到入口。
+// status[0]: 0=无大写（零拷贝返回原串）; 1=返回值为小写后的数组; 2=含 >0xFF 字符（回退 JDK）。
+extern "C"
 JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper_nativeToLower(
     JNIEnv* env, jclass cls, jbyteArray value, jbyte coder, jintArray status)
 {
@@ -141,50 +224,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_huawei_boostkit_omnistream_LowerCaseHelper
         return nullptr;
     }
 
-    int st;
-    if (coder == 1) {
-        const uint16_t* d = reinterpret_cast<const uint16_t*>(data);
-        int len = static_cast<int>(nbytes / sizeof(uint16_t));
-        bool hasUpper = false;
-        bool hasHigh = false; // Any character outside Latin1 requires the JDK mapping.
-        int vl = svcnth();
-        for (int i = 0; i < len; i += vl) {
-            svbool_t pg = svwhilelt_b16(i, len);
-            svuint16_t v = svld1_u16(pg, &d[i]);
-
-            svbool_t upper = svand_b_z(pg, svcmpge_n_u16(pg, v, 'A'), svcmple_n_u16(pg, v, 'Z'));
-            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u16(pg, v, 0xC0), svcmple_n_u16(pg, v, 0xD6)));
-            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u16(pg, v, 0xD8), svcmple_n_u16(pg, v, 0xDE)));
-
-            if (svcntp_b16(pg, upper) > 0) {
-                hasUpper = true;
-            }
-            if (svcntp_b16(pg, svcmpgt_n_u16(pg, v, 0xFF)) > 0) {
-                hasHigh = true;
-            }
-            if (hasHigh) {
-                break; // 已可判定 status=2
-            }
-        }
-        st = hasHigh ? 2 : (hasUpper ? 1 : 0);
-    } else {
-        const uint8_t* d = reinterpret_cast<const uint8_t*>(data);
-        bool hasUpper = false;
-        int vl = svcntb();
-        for (int i = 0; i < nbytes; i += vl) {
-            svbool_t pg = svwhilelt_b8(i, nbytes);
-            svuint8_t v = svld1_u8(pg, &d[i]);
-
-            svbool_t upper = svand_b_z(pg, svcmpge_n_u8(pg, v, 'A'), svcmple_n_u8(pg, v, 'Z'));
-            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u8(pg, v, 0xC0), svcmple_n_u8(pg, v, 0xD6)));
-            upper = svorr_b_z(pg, upper, svand_b_z(pg, svcmpge_n_u8(pg, v, 0xD8), svcmple_n_u8(pg, v, 0xDE)));
-            if (svcntp_b8(pg, upper) > 0) {
-                hasUpper = true;
-                break;
-            }
-        }
-        st = hasUpper ? 1 : 0;
-    }
+    int st = scan_status(data, nbytes, coder);
 
     jint stJ = st;
     env->SetIntArrayRegion(status, 0, 1, &stJ);
