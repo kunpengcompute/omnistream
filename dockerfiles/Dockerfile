@@ -37,6 +37,8 @@ COPY dockerfiles/scripts /root/scripts
 SHELL ["/bin/bash", "-lc"]
 
 # Install dependencies.
+RUN bash /root/scripts/install-dependencies.sh --install cmake-3.28.2
+RUN bash /root/scripts/install-dependencies.sh --install maven-3.9.9
 RUN bash /root/scripts/install-dependencies.sh --install llvm-15.0.4
 RUN bash /root/scripts/install-dependencies.sh --install googletest-1.11.0
 RUN bash /root/scripts/install-dependencies.sh --install jemalloc-5.3.0

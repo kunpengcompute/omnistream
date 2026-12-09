@@ -19,6 +19,7 @@
 
 #include "core/include/common.h"
 #include "core/memory/DataOutputSerializer.h"
+#include "core/memory/DataInputDeserializer.h"
 #include "core/io/SimpleVersionedSerializer.h"
 
 #include "SimpleVersionedSerializer.h"
@@ -87,9 +88,16 @@ public:
         }
 
         // 读取版本号（大端序）
-        int version = (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
+        int version = static_cast<int>(
+            (static_cast<uint32_t>(bytes[0]) << 24) | (static_cast<uint32_t>(bytes[1]) << 16) |
+            (static_cast<uint32_t>(bytes[2]) << 8) | bytes[3]);
 
-        int length = (bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7];
+        int length = static_cast<int>(
+            (static_cast<uint32_t>(bytes[4]) << 24) | (static_cast<uint32_t>(bytes[5]) << 16) |
+            (static_cast<uint32_t>(bytes[6]) << 8) | bytes[7]);
+        if (length < 0 || static_cast<size_t>(length) != bytes.size() - 8) {
+            throw std::runtime_error("Invalid serialized object length");
+        }
 
         // 提取序列化数据部分
         std::vector<uint8_t> serializedData(bytes.begin() + 8, bytes.end());
@@ -106,6 +114,9 @@ public:
 
         // 读取列表大小
         int dataSize = input.readInt();
+        if (dataSize < 0 || dataSize > input.Available()) {
+            throw std::runtime_error("Invalid serialized object length");
+        }
 
         std::vector<uint8_t> data(dataSize);
 
@@ -125,13 +136,20 @@ public:
 
         // 读取列表大小
         int dataSize = in.readInt();
+        // Each element requires at least a four-byte length header, even when its payload is empty.
+        if (dataSize < 0 || dataSize > in.Available() / 4) {
+            throw std::runtime_error("Invalid serialized list size");
+        }
 
         auto data = std::make_unique<std::vector<T>>();
-        data->reserve(dataSize);
+        // Grow only as elements are decoded instead of preallocating from an untrusted count.
 
         for (int ignored = 0; ignored < dataSize; ++ignored) {
             // 读取元素大小
             int datumSize = in.readInt();
+            if (datumSize < 0 || datumSize > in.Available()) {
+                throw std::runtime_error("Invalid serialized element length");
+            }
 
             // 读取元素数据
             std::vector<uint8_t> datum(datumSize);

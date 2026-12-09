@@ -73,13 +73,13 @@ Before installing OmniStream, prepare the hardware and software environments to 
 
 After downloading a software installation package from the Kunpeng community, verify it to ensure that it is consistent with the original one on the website.
 > ![](./public_sys-resources/icon-note.gif) **NOTE:**
-> This section uses `BoostKit-omniruntime-omnistream-1.3.0.zip` as an example.
+> This section uses `BoostKit-omniruntime-omnistream-1.5.0.zip` as an example.
 
 ### Prerequisites
 
 Before verifying the package integrity, prepare the following files:
 
-- ZIP archive: `BoostKit-omniruntime-omnistream-1.3.0.zip`.
+- ZIP archive: `BoostKit-omniruntime-omnistream-1.5.0.zip`.
 
 - Verification file: SHA256 checksum corresponding to the code repository archive. Copy and save the generated SHA256 checksum.
 
@@ -90,13 +90,13 @@ Verify the file integrity as follows:
 1. Calculate the SHA256 checksum of the file. On Linux, run the following command:
 
     ```sh
-    sha256sum BoostKit-omniruntime-omnistream-1.3.0.zip
+    sha256sum BoostKit-omniruntime-omnistream-1.5.0.zip
     ```
 
    On Windows, run the following command:
 
     ```sh
-    certutil -hashfile BoostKit-omniruntime-omnistream-1.3.0.zip SHA256
+    certutil -hashfile BoostKit-omniruntime-omnistream-1.5.0.zip SHA256
     ```
 
    After the command is executed, the checksum is output.
@@ -492,8 +492,8 @@ If Flink is deployed in standalone mode, you can install the precompiled OmniStr
     After the binary package is extracted, the JAR package, SO files, base libraries, and `include` directory are obtained.
 
     ```bash
-    boostkit-omniadaptor-flink-1.4.0.jar
-    libboostkit-omnistream.so.1.4.0
+    boostkit-omniadaptor-flink-1.5.0.jar
+    libboostkit-omnistream.so.1.5.0
     libboundscheck.so
     libboostkit-omniop-codegen-2.2.0-aarch64.so
     libboostkit-omniop-operator-2.2.0-aarch64.so
@@ -515,7 +515,7 @@ If Flink is deployed in standalone mode, you can install the precompiled OmniStr
 
         ```bash
         # echo "$FLINK_CLASSPATH""$FLINK_DIST"
-        PATCH=/usr/local/OmniStream/boostkit-omniadaptor-flink-1.4.0.jar
+        PATCH=/usr/local/OmniStream/boostkit-omniadaptor-flink-1.5.0.jar
         echo $PATCH:"$FLINK_CLASSPATH""$FLINK_DIST"
         ```
 
@@ -532,7 +532,7 @@ If Flink is deployed in standalone mode, you can install the precompiled OmniStr
         vi /usr/local/flink/conf/flink-conf.yaml
         ```
 
-    2. Press `i` to enter the insert mode. In `env.java.opts`, add the `libboostkit-omnistream.so.1.4.0` file path, that is, the path to the `.so` files extracted in [2](#zh-cn_topic_0000002263584129_li146334222212).
+    2. Press `i` to enter the insert mode. In `env.java.opts`, add the `libboostkit-omnistream.so.1.5.0` file path, that is, the path to the `.so` files extracted in [2](#zh-cn_topic_0000002263584129_li146334222212).
 
         ```bash
         env.java.opts: -Djava.library.path=/usr/local/OmniStream/

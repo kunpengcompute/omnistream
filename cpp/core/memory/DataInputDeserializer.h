@@ -24,7 +24,12 @@ public:
     explicit DataInputDeserializer(const uint8_t* buffer = nullptr, int anEnd = 0, int position = 0)
         : buffer_(buffer),
           end_(anEnd),
-          position_(position) {};
+          position_(position)
+    {
+        if (anEnd < 0 || position < 0 || position > anEnd || (anEnd > 0 && buffer == nullptr)) {
+            THROW_LOGIC_EXCEPTION("Invalid input buffer bounds.");
+        }
+    }
 
     ~DataInputDeserializer() override = default;
 
@@ -78,7 +83,10 @@ public:
 
     void setPosition(size_t position) override
     {
-        position_ = position;
+        if (position > static_cast<size_t>(end_)) {
+            THROW_LOGIC_EXCEPTION("Invalid input position.");
+        }
+        position_ = static_cast<int>(position);
     }
 
 private:
@@ -96,7 +104,8 @@ inline void DataInputDeserializer::setBuffer(const uint8_t* buffer, int bufferLe
     LOG("DataInputDeserializer::setBuffer " << reinterpret_cast<long>(buffer) << " bufferLength " << bufferLength
                                             << " start " << start << " len " << len);
 
-    if (start < 0 || len < 0 || start + len > bufferLength) {
+    if (bufferLength < 0 || start < 0 || len < 0 || start > bufferLength || len > bufferLength - start ||
+        (bufferLength > 0 && buffer == nullptr)) {
         THROW_LOGIC_EXCEPTION("Invalid bounds.");
     }
 
@@ -110,7 +119,7 @@ inline uint8_t DataInputDeserializer::readByte()
     // debug
     LOG("DataInputDeserializer::readByte " << reinterpret_cast<long>(buffer_) << " position_ " << position_ << " end_ "
                                            << end_);
-    if (unlikely(position_ < 0 || position_ > end_)) {
+    if (unlikely(position_ < 0 || position_ >= end_)) {
         THROW_LOGIC_EXCEPTION("readByte EOFException.");
     }
     return buffer_[position_++];
@@ -119,7 +128,7 @@ inline uint8_t DataInputDeserializer::readByte()
 inline int64_t DataInputDeserializer::readLong()
 {
     // big endian
-    if (unlikely(position_ < 0 || position_ + sizeof(int64_t) > static_cast<size_t>(end_))) {
+    if (unlikely(end_ - position_ < static_cast<int>(sizeof(int64_t)))) {
         // Handle error or throw exception
         THROW_LOGIC_EXCEPTION("EOFException, position_: " << position_ << ", end_: " << end_);
     }
@@ -136,7 +145,7 @@ inline int64_t DataInputDeserializer::readLong()
 inline int DataInputDeserializer::readInt()
 {
     // big endian
-    if (unlikely(position_ < 0 || position_ + static_cast<int>(sizeof(uint32_t)) > end_)) {
+    if (unlikely(end_ - position_ < static_cast<int>(sizeof(uint32_t)))) {
         // Handle error or throw exception
         THROW_LOGIC_EXCEPTION("readInt EOFException");
     }
@@ -152,7 +161,12 @@ inline int DataInputDeserializer::readInt()
 
 inline void DataInputDeserializer::readFully(uint8_t* b, int size, int off, int len)
 {
-    if (likely(len >= 0 && off <= size && position_ <= end_ - len)) {
+    if (likely(
+            size >= 0 && off >= 0 && len >= 0 && off <= size && len <= size - off && len <= end_ - position_ &&
+            (len == 0 || b != nullptr))) {
+        if (len == 0) {
+            return;
+        }
         std::copy(buffer_ + position_, buffer_ + position_ + len, b + off);
         position_ += len;
     } else {
@@ -218,7 +232,7 @@ inline std::string DataInputDeserializer::readUTF()
                 }
                 char2 = (int)byteArr[count - 1];
                 if (unlikely((char2 & 0xC0) != 0x80)) {
-                    THROW_LOGIC_EXCEPTION("malformed input around byte " + count);
+                    THROW_LOGIC_EXCEPTION("malformed input around byte " + std::to_string(count));
                 }
                 charArr[chararrCount++] = (char)(((c & 0x1F) << 6) | (char2 & 0x3F));
                 break;
@@ -231,22 +245,22 @@ inline std::string DataInputDeserializer::readUTF()
                 char2 = (int)byteArr[count - 2];
                 char3 = (int)byteArr[count - 1];
                 if (unlikely(((char2 & 0xC0) != 0x80) || ((char3 & 0xC0) != 0x80))) {
-                    THROW_LOGIC_EXCEPTION("malformed input around byte " + (count - 1));
+                    THROW_LOGIC_EXCEPTION("malformed input around byte " + std::to_string(count - 1));
                 }
                 charArr[chararrCount++] = (char)(((c & 0x0F) << 12) | ((char2 & 0x3F) << 6) | (char3 & 0x3F));
                 break;
             default:
                 /* 10xx xxxx, 1111 xxxx */
-                THROW_LOGIC_EXCEPTION("malformed input around byte " + count);
+                THROW_LOGIC_EXCEPTION("malformed input around byte " + std::to_string(count));
         }
     }
 
-    return std::string(charArr.data(), charArr.size());
+    return chararrCount == 0 ? std::string() : std::string(charArr.data(), chararrCount);
 }
 
 inline int DataInputDeserializer::readUnsignedShort()
 {
-    if (likely(position_ < end_ - 1)) {
+    if (likely(end_ - position_ >= 2)) {
         int f1 = position_++;
         return ((buffer_[f1] & 0xff) << 8) | (buffer_[position_++] & 0xff);
     } else {

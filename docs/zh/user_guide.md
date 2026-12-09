@@ -1,39 +1,37 @@
 # 用户指南<a name="ZH-CN_TOPIC_0000002549640817"></a>
 
-本文档介绍OmniStream Flink Native化的用户指南，涵盖SQL算子和表达式支持情况、DataStream算子和UDF支持情况、SQL与DataStream场景启用OmniStream、创建和恢复Checkpoint/Savepoint以及升级与卸载等维护特性，适用于需要启用OmniStream Flink Native化特性的用户。
+本文介绍如何使用OmniStream Flink Native化特性。Flink Native化指由OmniStream的C++实现执行受支持的Flink算子。本文涵盖SQL算子和表达式支持情况、DataStream算子和UDF支持情况、SQL与DataStream场景启用OmniStream、创建和恢复Checkpoint/Savepoint以及升级与卸载等维护特性，适用于需要启用OmniStream Flink Native化特性的用户。
 
 ## 前提条件
 
-请参考[安装指南](./installation_guide.md)完成相应软件的安装。
+请参见[安装指南](./installation_guide.md)完成相应软件的安装。
 
 ## 使用特性<a name="ZH-CN_TOPIC_0000002549520803"></a>
 
 ### SQL算子和表达式支持情况<a name="ZH-CN_TOPIC_0000002549640813"></a>
 
-介绍在Flink 1.16.3引擎下，OmniStream Flink Native化特性对SQL算子及表达式（含数据类型）的支持范围、限制条件与使用规则。
+本节介绍在Flink 1.16.3引擎下，OmniStream Flink Native化特性对SQL算子及表达式（含数据类型）的支持范围、限制条件与使用规则。
 
 OmniStream Flink Native化特性支持的算子、表达式、函数如[**表 2** 支持的算子列表](#支持的算子列表)和[**表 3** 支持的表达式列表](#支持的表达式列表)所示，表格中使用符号表示算子和表达式是否支持，符号的含义请参见[**表 1** 算子和表达式支持表格中符号的含义](#算子和表达式支持表格中符号的含义)。
+
+本文档以开源基准测试套件Nexmark的Q0查询作为示例。Nexmark通过《[安装指南](./installation_guide.md#ZH-CN_TOPIC_0000002549064707)》的「安装Nexmark」章节安装，安装在`/usr/local/nexmark`目录。
 
 >![](public_sys-resources/icon-notice.gif) **须知：** 
 >
 >- [**表 2** 支持的算子列表](#支持的算子列表)和[**表 3** 支持的表达式列表](#支持的表达式列表)中仅描述了OmniStream Flink Native化特性支持或涉及的数据类型，未展示的数据类型是OmniStream Flink Native化特性不支持的。
 >- 如果使用OmniStream Flink Native化特性不支持的算子和表达式，会导致执行计划回退为原生执行，对性能会有影响。
->- 使用sql-client交互式界面执行SQL时，推荐将SQL的结果输出到connector为blackhole的数据表中，具体可参考Nexmark Q0的执行方式。
+>- 使用sql-client交互式界面执行SQL时，推荐将SQL的结果输出到connector为blackhole的数据表中，具体可参考[执行Nexmark Q0](#run-nexmark-q0)。
 >- 由于内存限制，默认情况下只支持Calc和LookupJoin算子，其他支持的算子需要通过`export FLINK_PERFORMANCE=false`设置环境变量启用。
-
-### 作业切换支持
-
-SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实现OmniStream作业与Flink原生作业之间的相互切换。当前支持作业切换的算子类型如[**表 4** 支持作业切换的算子类型](#支持作业切换的算子类型)所示。
 
 **表 1** 算子和表达式支持表格中符号的含义<a id="算子和表达式支持表格中符号的含义"></a>
 
 |符号| 含义                                                                |
 |--|-------------------------------------------------------------------|
 |S| 表示支持该算子或表达式。                                                      |
-|PS| 表示部分支持该算子或表达式，但存在一些限定条件。具体的限定条件请参见[约束与限制](../../README.md#约束与限制)。 |
+|PS| 表示部分支持该算子或表达式，但存在一些限定条件（如仅支持特定的数据类型、参数形式或窗口类型）。具体的限定条件请参见[约束与限制](../../README.md#约束与限制)。 |
 |NS| 表示不支持该算子或表达式。                                                     |
 |NA| 表示不涉及该算子或表达式。开源版本Flink也没有此输入场景。                                   |
-|[Blank Cell]| 表示不适用或需要确认。                                                       |
+|空白单元格| 表示不适用或需要确认。                                                       |
 
 **表 2** 支持的算子列表<a id="支持的算子列表"></a>
 
@@ -88,6 +86,10 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 | IS NULL              | Scalar Functions | S      | NA      | S    | NA           | S      |
 | IS NOT NULL          | Scalar Functions | S      | NA      | S    | NA           | S      |
 
+### 作业切换支持
+
+SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实现OmniStream作业与Flink原生作业之间的相互切换。当前支持作业切换的算子类型如[**表 4** 支持作业切换的算子类型](#支持作业切换的算子类型)所示。
+
 **表 4** 支持作业切换的算子类型<a id="支持作业切换的算子类型"></a>
 
 | 算子类型                 | 说明                           |
@@ -110,13 +112,13 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 - OmniStream Flink Native化特性支持的DataStream算子包括Kafka Source、Kafka Sink、Map、Reduce、FlatMap和Filter。
 - 从数据传输对象、Function类型、UDF依赖类及接口、Java类型翻译和Java语句翻译多个维度给出支持的UDF白名单，请参见[支持的UDF白名单](#section92601228172312)。
 
-**支持的UDF白名单<a name="section92601228172312"></a>**
+#### 支持的UDF白名单<a name="section92601228172312"></a>
 
-支持的数据传输对象包括Long、String和Tuple2<String, Long\>。
+UDF翻译工具用于将DataStream作业中的Java UDF翻译为C++实现（即UDF自动Native化）。该工具翻译的UDF需满足以下白名单要求，支持的数据传输对象包括Long、String和Tuple2<String, Long\>。
 
-支持的依赖类及接口如[**表 1** 支持的依赖类及接口列表](#支持的依赖类及接口列表)所示，其余约束请参见[UDF翻译工具用户指南](https://gitcode.com/openeuler/docs/blob/stable-24.03_LTS_SP2/docs/zh/server/development/unt/unt_guide.md)。环境配置不同可能会导致支持的表达式略有变化，如有差异，可通过提交issue反馈问题。
+支持的依赖类及接口如[**表 5** 支持的依赖类及接口列表](#支持的依赖类及接口列表)所示，其余约束请参见[UDF翻译工具用户指南](https://gitcode.com/openeuler/docs/blob/stable-24.03_LTS_SP2/docs/zh/server/development/unt/unt_guide.md)。环境配置不同可能会导致支持的表达式略有变化，如有差异，可在[OmniStream Issues](https://atomgit.com/openeuler/OmniStream/issues)提交问题。
 
-**表 1** 支持的依赖类及接口列表<a id="支持的依赖类及接口列表"></a>
+**表 5** 支持的依赖类及接口列表<a id="支持的依赖类及接口列表"></a>
 
 |Java类|Java类接口|
 |--|--|
@@ -125,8 +127,8 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 |Iterator|boolean hasNext();<br> Object next();|
 |ArrayList|Object get(int index);<br> void clear();<br> void add(Object e);<br> Iterator iterator();<br> boolean contains(Object o);<br> int size();<br> boolean isEmpty()|
 |LinkedList|Object getFirst();<br> Object getLast();<br> void addLast(Object e);<br> void addFirst(Object e);<br> |
-|Map.Entry（mapentry中的元素需实现hash和equals方法）|Object getKey();<br> Object getValue();<br> void setValue(Object value);（与Java接口不同，当前不支持使用变量承接返回值。）|
-|HashSet（存取的元素需要实现hash和equals方法）|boolean addAll(ArrayList list);<br> boolean add(Object e);<br> boolean remove(Object o);<br> boolean contains(Object o);<br> int size();<br> void clear();<br> Iterator iterator();<br> |
+|Map.Entry（Map.Entry中的元素需实现hashCode和equals方法）|Object getKey();<br> Object getValue();<br> void setValue(Object value);（与Java接口不同，当前不支持使用变量承接返回值。）|
+|HashSet（存取的元素需要实现hashCode和equals方法）|boolean addAll(ArrayList list);<br> boolean add(Object e);<br> boolean remove(Object o);<br> boolean contains(Object o);<br> int size();<br> void clear();<br> Iterator iterator();<br> |
 |StringBuilder|StringBuilder append(String str);<br> String toString();<br> |
 |数组（当前只支持对象类型一维数组，不支持基本类型数组及多维数组。）|大小;<br> 取元素;<br> 存元素（只支持顺序存元素）;|
 |Integer|String toString();<br> bool equals(Integer *obj);<br> overrideint intValue();<br> static Integer valueOf(String s);<br> static Integer valueOf(int i);|
@@ -143,9 +145,9 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
 ### （SQL场景）启用OmniStream<a name="ZH-CN_TOPIC_0000002549640821"></a>
 
-在SQL场景下，详细描述从启动Flink集群到启用OmniStream的操作步骤。
+以下步骤介绍如何启动Flink集群并启用OmniStream。在宿主机执行容器命令前，请确认当前账号有权访问Docker服务，可用`docker ps`检查。
 
-1. 进入flink\_jm\_8c32g容器，启动Flink集群。
+1. 以root用户（或属于docker用户组的用户）登录物理机，进入flink\_jm\_8c32g容器，启动Flink集群。
 
     ```bash
     docker exec -it flink_jm_8c32g /bin/bash
@@ -167,7 +169,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
         存在**StandaloneSessionClusterEntrypoint**进程，表示Job Manager启动成功。
 
-        ![](figures/zh-cn_image_0000002517961062.png)
+        ![jps回显含StandaloneSessionClusterEntrypoint进程，表示Job Manager启动成功](figures/zh-cn_image_0000002517961062.png)
 
     2. 分别进入flink\_tm1\_8c32g、flink\_tm2\_8c32g容器查看是否存在**TaskManagerRunner**进程。下述命令以flink\_tm1\_8c32g容器为例：
 
@@ -203,7 +205,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     ![在flink_tm1_8c32g容器执行jps命令的回显，可见CpuMetricSender进程，表示Nexmark启动成功](figures/zh-cn_image_0000002549640829.png)
 
-5. 在flink\_jm\_8c32g容器执行Nexmark用例Query0。
+5. <a id="run-nexmark-q0"></a>在flink\_jm\_8c32g容器执行Nexmark Q0用例。Nexmark是一组流处理基准查询，请先按[安装指南](./installation_guide.md)安装。
 
     ```bash
     docker exec -it flink_jm_8c32g /bin/bash
@@ -215,21 +217,25 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     观察执行结果输出，预期结果：用例运行完成且无报错。
 
-    ![执行sh run_query.sh q0后的终端回显，Nexmark用例Query0运行完成且无报错信息](figures/zh-cn_image_0000002549640827.png)
+    ![执行sh run_query.sh q0后的终端回显，Nexmark Q0用例运行完成且无报错信息](figures/zh-cn_image_0000002549640827.png)
 
 6. 在Task Manager所在容器上查看Flink最新.out日志文件。
 
     ```bash
     docker exec -it flink_tm1_8c32g /bin/bash
     cd /usr/local/flink-1.16.3/log
+    ls -lt *.out
+    tail -n 100 "$(ls -t *.out | head -n 1)"
     ```
+
+    `ls -lt *.out`按修改时间列出.out日志文件，`tail`命令查看最新.out日志文件的末尾100行。
 
     - 日志中提示`Shared Memory Metric Manager Loading Succeed!`，表示Native so库已经正常加载。
     - 日志中提示`welcome to native`，表示已经成功启用OmniStream。
 
     ![Flink .out日志回显，含Shared Memory Metric Manager Loading Succeed与welcome to native提示，表示OmniStream已启用](figures/zh-cn_image_0000002517961058.png)
 
-**创建和恢复Checkpoint/Savepoint**
+#### 创建和恢复Checkpoint/Savepoint
 
 在SQL场景下，按如下步骤创建和恢复Checkpoint（CP）或Savepoint（SP）。
 
@@ -243,7 +249,15 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
     SET 'state.savepoints.dir' = 'file:///home/data/savepoint';
     ```
 
-    `execution.checkpointing.mode`用于配置CP的一致性模式，取值为`EXACTLY_ONCE`时表示精确一次；`execution.checkpointing.storage`用于配置CP的存储实现，取值为`filesystem`时表示将CP持久化到文件系统；`state.savepoints.dir`用于配置SP的默认存储目录。将`file:///path/to/checkpoints`替换为实际的CP存储路径。可以在Flink Web UI的作业详情页面查看已完成CP的存储路径。
+    配置项说明如下：
+
+    - `execution.checkpointing.interval`：用于配置CP的创建周期。
+    - `execution.checkpointing.mode`：用于配置CP的一致性模式，取值为`EXACTLY_ONCE`时表示精确一次。
+    - `execution.checkpointing.storage`：用于配置CP的存储实现，取值为`filesystem`时表示将CP持久化到文件系统。
+    - `state.checkpoints.dir`：用于配置CP的存储目录，将`file:///path/to/checkpoints`替换为实际的CP存储路径。
+    - `state.savepoints.dir`：用于配置SP的默认存储目录。
+
+    可以在Flink Web UI的作业详情页面查看已完成CP的存储路径。
 
 2. 创建SP。在Flink的`bin`目录下查询作业ID，并为运行中的作业创建SP。
 
@@ -276,7 +290,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
 在DataStream场景下，详细描述从启动Flink集群到启用OmniStream的操作步骤。
 
-1. 如果是在多Task Manager场景下运行DataStream任务，需要在flink-conf.yaml文件中添加配置omni.batch: true，以提升该场景下的shuffle效率，以达到更优性能。
+1. 如果是在多Task Manager场景下运行DataStream任务，需要在Job Manager和所有Task Manager的flink-conf.yaml文件中添加配置omni.batch: true（取值为`true`或`false`），以提升该场景下的shuffle效率。该配置修改后需重启Flink集群才能生效。
     1. 进入容器flink_jm_8c32g在flink-conf.yaml文件中添加配置omni.batch: true。
 
         ```bash
@@ -291,21 +305,19 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     3. 按`i`进入编辑模式，增加如下配置。
 
-         ```bash
+         ```yaml
         omni.batch: true
          ```
 
     4. 按`Esc`键，输入 **:wq!**，按`Enter`保存并退出编辑。
-    5. 依次进入容器flink_tm1_8c32g和flink_tm2_8c32g在flink-conf.yaml文件中添加配置omni.batch: true。
+    5. 依次进入容器flink_tm1_8c32g和flink_tm2_8c32g，参照上述步骤2～4在flink-conf.yaml文件中添加配置omni.batch: true。
 
          ```bash
         docker exec -it flink_tm1_8c32g /bin/bash
         vi /usr/local/flink/conf/flink-conf.yaml
-        omni.batch: true
-        
+        exit
         docker exec -it flink_tm2_8c32g /bin/bash
         vi /usr/local/flink/conf/flink-conf.yaml
-        omni.batch: true
          ```
 
 2. 进入flink\_jm\_8c32g容器，启动Flink集群。
@@ -360,7 +372,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     3. 新增Kafka消费者配置文件kafka\_consumer.conf。
 
-        ```bash
+        ```properties
         fetch.queue.backoff.ms=20
         group.id=omni
         max.poll.records=10000
@@ -368,7 +380,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     4. 新增Kafka生产者配置文件kafka_producer.conf。<a id="4.4"></a>
 
-        ```bash
+        ```properties
         queue.buffering.max.messages=2000000
         queue.buffering.max.kbytes=20971520
         queue.buffering.max.ms=5
@@ -378,7 +390,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
         max.push.records=10000
         ```
 
-    5. 进入flink_tm2_8c32g，执行步骤[4.ii](#4.2)～[4.iv](#4.4)。
+    5. 进入flink_tm2_8c32g，执行步骤[2](#4.2)～[4](#4.4)。
 
         ```bash
         docker exec -it flink_tm2_8c32g /bin/bash
@@ -407,12 +419,12 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
         # Kafka安装目录（请根据实际路径修改）
         KAFKA_HOME="/usr/local/kafka"
         TOPIC_NAME="source_abcd"  # Kafka Topic名称
-        BROKER="IP地址:9092"  # Kafka Broker服务端的IP地址
+        BROKER="Kafka服务端的物理机IP地址:9092"  # Kafka服务端的IP地址和端口，请替换为实际值
         MESSAGE_COUNT=10             # 发送消息条数
         
         # 检查Kafka console-producer.sh是否存在
         if [ ! -f "$KAFKA_HOME/bin/kafka-console-producer.sh" ]; then
-            echo "错误: 未找到 kafka-console-producer.sh，请检查 KAFKA_HOME路径"
+            echo "错误: 未找到 kafka-console-producer.sh, 请检查 KAFKA_HOME 路径"
             exit 1
         fi
         
@@ -422,7 +434,7 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
             RAND_STR=$(cat /dev/urandom | tr -dc 'A-Za-z' | fold -w 4 | head -n 1)
             MESSAGE="${RAND_STR} 1" # 格式: 4字母 + 空格 + 1
         
-        # 调用Kafka Producer发送消息
+            # 调用Kafka Producer发送消息
             echo "$MESSAGE" | "$KAFKA_HOME/bin/kafka-console-producer.sh" \
                 --bootstrap-server "$BROKER" \
                 --topic "$TOPIC_NAME"
@@ -430,9 +442,10 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
         done
         ```
 
-    3. 执行脚本文件，生成测试数据并写入Source Topic。
+    3. 为脚本文件添加可执行权限，然后执行脚本文件，生成测试数据并写入Source Topic。
 
         ```bash
+        chmod +x producer.sh
         ./producer.sh
         ```
 
@@ -657,8 +670,10 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 8. 在flink\_jm\_8c32g容器导出环境变量。
 
     ```bash
+    # 头文件搜索路径：JDK头文件、UDF翻译工具基础库头文件、KSL头文件
     export CPLUS_INCLUDE_PATH=${JAVA_HOME}/include/:${JAVA_HOME}/include/linux:/opt/udf-trans-opt/libbasictypes/include:/opt/udf-trans-opt/libbasictypes/OmniStream/include:/opt/udf-trans-opt/libbasictypes/include/libboundscheck:/opt/udf-trans-opt/libbasictypes/OmniStream/core/include:/usr/local/ksl/include:$CPLUS_INCLUDE_PATH
     export C_INCLUDE_PATH=${JAVA_HOME}/include/:${JAVA_HOME}/include/linux:/opt/udf-trans-opt/libbasictypes/include:/opt/udf-trans-opt/libbasictypes/OmniStream/include:/opt/udf-trans-opt/libbasictypes/include/libboundscheck:/opt/udf-trans-opt/libbasictypes/OmniStream/core/include:/usr/local/ksl/include:$C_INCLUDE_PATH
+    # 库搜索路径：JDK库、UDF翻译工具基础库、KSL库
     export LIBRARY_PATH=${JAVA_HOME}/jre/lib/aarch64:${JAVA_HOME}/jre/lib/aarch64/server:/opt/udf-trans-opt/libbasictypes/lib:/usr/local/ksl/lib:$LIBRARY_PATH
     export LD_LIBRARY_PATH=${JAVA_HOME}/jre/lib/aarch64:${JAVA_HOME}/jre/lib/aarch64/server:/opt/udf-trans-opt/libbasictypes/lib:/usr/local/ksl/lib:$LD_LIBRARY_PATH
     ```
@@ -672,12 +687,12 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     2. 按`i`进入编辑模式，修改udf\_package和main\_class，修改为以下内容。
 
-        ```bash
+        ```properties
         udf_package=com.huawei.boostkit
         main_class=com.huawei.boostkit.FlinkWordCount
         ```
 
-    3. 按`Esc`键，输入 **wq!**，按`Enter`保存并退出编辑。
+    3. 按`Esc`键，输入 **:wq!**，按`Enter`保存并退出编辑。
 
 10. 翻译测试用例JAR包。
 
@@ -698,24 +713,25 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     ```bash
     cd /usr/local/kafka
-    bin/kafka-console-consumer.sh --bootstrap-server 服务端的物理机IP地址:9092 --topic result --from-beginning
+    bin/kafka-console-consumer.sh --bootstrap-server Kafka服务端的物理机IP地址:9092 --topic result --from-beginning
     ```
 
     ![kafka-console-consumer消费result Topic的回显，输出producer脚本发送的消息，表示作业正常运行](figures/zh-cn_image_0000002549520819.png)
 
-13. 在flink\_jm\_8c32g容器上查看最新的Flink客户端日志flink-root-client-xxx.log。
+13. 在flink\_jm\_8c32g容器上查看最新的Flink客户端日志。先按修改时间列出日志，再查看最新文件的末尾。
 
     ```bash
     cd /usr/local/flink-1.16.3/log
+    ls -lt flink-*-client-*.log
     ```
 
-    确认无报错信息，表示已经成功启用OmniStream。
+    执行`tail -n 100 <日志文件名>`查看日志，将`<日志文件名>`替换为列表中的最新文件名。确认无报错信息，表示已经成功启用OmniStream。
 
     ![flink-root-client-xxx.log客户端日志回显，无报错信息，表示OmniStream已成功启用](figures/zh-cn_image_0000002518120980.png)
 
-**创建和恢复Checkpoint/Savepoint**
+#### 创建和恢复Checkpoint/Savepoint
 
-在DataStream场景下，按如下步骤创建和恢复普通格式的CP或SP。
+在DataStream场景下，按如下步骤创建和恢复CP或SP。
 
 1. 创建CP。在Job Manager和所有Task Manager所在容器的`/usr/local/flink/conf/flink-conf.yaml`文件中增加如下配置。
 
@@ -728,11 +744,18 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
     execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
     ```
 
-    `execution.checkpointing.interval`用于配置CP的创建周期，`execution.checkpointing.mode`用于配置CP的一致性模式，取值为`EXACTLY_ONCE`时表示精确一次；`execution.checkpointing.storage`用于配置CP的存储实现，取值为`filesystem`时表示将CP持久化到文件系统；`state.checkpoints.dir`用于配置CP的存储目录，`state.savepoints.dir`用于配置SP的默认存储目录，`execution.checkpointing.externalized-checkpoint-retention`用于配置作业取消后保留外部化CP。将`file:///path/to/checkpoints`替换为实际的CP存储路径。
+    配置项说明如下：
 
-    修改配置后重启Flink集群并重新提交作业。Flink会按照配置的时间间隔自动创建CP，可以在Flink Web UI的作业详情页面查看已完成CP的存储路径。
+    - `execution.checkpointing.interval`：用于配置CP的创建周期。
+    - `execution.checkpointing.mode`：用于配置CP的一致性模式，取值为`EXACTLY_ONCE`时表示精确一次。
+    - `execution.checkpointing.storage`：用于配置CP的存储实现，取值为`filesystem`时表示将CP持久化到文件系统。
+    - `state.checkpoints.dir`：用于配置CP的存储目录，将`file:///path/to/checkpoints`替换为实际的CP存储路径。
+    - `state.savepoints.dir`：用于配置SP的默认存储目录。
+    - `execution.checkpointing.externalized-checkpoint-retention`：用于配置作业取消后保留外部化CP。
 
-2. 创建SP。在flink\_jm\_8c32g容器的Flink `bin`目录下查询作业ID，并为运行中的作业创建SP。
+2. 重启Flink集群并重新提交作业。Flink会按照配置的时间间隔自动创建CP，可以在Flink Web UI的作业详情页面查看已完成CP的存储路径。
+
+3. 创建SP。在flink\_jm\_8c32g容器的Flink `bin`目录下查询作业ID，并为运行中的作业创建SP。
 
     ```bash
     ./flink list
@@ -741,26 +764,26 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
     `--type`用于指定SP的格式，支持`native`和`canonical`两种取值。`native`表示保存OmniStream原生格式的SP，`canonical`表示保存Flink标准格式的SP。将`<jobId>`替换为实际的作业ID。SP将保存到`state.savepoints.dir`配置的目录中，命令执行成功后，记录返回的SP路径。
 
-3. 恢复CP或SP。使用`-s`参数指定待恢复CP或SP的路径，重新提交作业。
+4. 恢复CP或SP。使用`-s`参数指定待恢复CP或SP的路径，重新提交作业。
 
     ```bash
     bin/flink run -s file:///path/to/checkpoint-or-savepoint -c com.huawei.boostkit.FlinkWordCount ziliao-1.0-SNAPSHOT-jar-with-dependencies.jar
     ```
 
-    将`file:///path/to/checkpoint-or-savepoint`替换为步骤1中已完成CP的路径或步骤2中返回的SP路径。
+    将`file:///path/to/checkpoint-or-savepoint`替换为步骤1中已完成CP的路径或步骤3中返回的SP路径。
 
 ## 维护特性<a name="ZH-CN_TOPIC_0000002517961044"></a>
 
 升级或卸载OmniStream时请满足操作规范。
 
-**升级软件<a name="section1255684918527"></a>**
+### 升级软件<a name="section1255684918527"></a>
 
 >![](public_sys-resources/icon-notice.gif) **须知：** 
 >当前暂不支持通过工具进行升级，因此如需要升级，请下载安装包重新安装。
 
 请通过[鲲鹏社区](https://www.hikunpeng.com/zh/developer/download?title=%E5%A4%A7%E6%95%B0%E6%8D%AE&subTitle=OmniRuntime)下载要升级的OmniStream Flink Native化软件安装包。
 
-**卸载软件<a name="section1939611410533"></a>**
+### 卸载软件<a name="section1939611410533"></a>
 
 >![](public_sys-resources/icon-notice.gif) **须知：** 
 >
@@ -780,4 +803,4 @@ SQL场景下，OmniStream支持通过Flink标准格式的Savepoint（SP），实
 
 | 文档版本 | 发布日期 | 修改说明 |
 | --- | --- | --- |
-| 01 | 2026-09-30 | 第一次正式发布。 |
+| 01 | 2026-12-30 | 第一次正式发布。 |

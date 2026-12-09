@@ -120,6 +120,19 @@ TEST(CsvConversionTest, CsvRowTimestampConversion)
     EXPECT_EQ(rowData->getTimestamp(2).getMillisecond(), 1738965600001);
 }
 
+TEST(CsvConversionTest, CsvRowTimestampWithLocalTimeZonePreservesMilliseconds)
+{
+    const auto timestampType = omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE;
+    omnistream::csv::CsvSchema schema({timestampType, timestampType});
+    omnistream::csv::CsvRow row("2025-02-07 16:33:20.111,invalid", schema);
+
+    const std::unique_ptr<BinaryRowData> rowData(omnistream::csv::CsvConverter::convert(row));
+    ASSERT_NE(rowData, nullptr);
+    ASSERT_FALSE(rowData->isNullAt(0));
+    EXPECT_EQ(rowData->getTimestamp(0).getMillisecond(), 1738946000111LL);
+    EXPECT_TRUE(rowData->isNullAt(1));
+}
+
 TEST(CsvConversionTest, CsvRowMixedTypeConversion)
 {
     omnistream::csv::CsvSchema schema({OMNI_VARCHAR_TYPE, OMNI_LONG_TYPE, OMNI_TIMESTAMP_TYPE, OMNI_VARCHAR_TYPE});
@@ -192,6 +205,29 @@ TEST(CsvConversionTest, CsvRowTimestampVecBatchConversion)
         EXPECT_EQ(batch->GetValueAt<int64_t>(1, i), 1738946000111);
         EXPECT_EQ(batch->GetValueAt<int64_t>(2, i), 1738965600001);
     }
+}
+
+TEST(CsvConversionTest, CsvVectorBatchTimestampWithLocalTimeZoneParsesUtcValues)
+{
+    omnistream::csv::CsvSchema schema({omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE});
+    schema.setNullValue("null");
+    std::vector<omnistream::csv::CsvRow> rows;
+    rows.emplace_back("2025-02-07 16:33:20.111Z", schema);
+    rows.emplace_back("1969-12-31 23:59:59.999Z", schema);
+    rows.emplace_back("2025-02-07 16:33:20.111", schema);
+    rows.emplace_back("null", schema);
+
+    const std::unique_ptr<omnistream::VectorBatch> batch(omnistream::csv::CsvConverter::convert(rows));
+    ASSERT_NE(batch, nullptr);
+    ASSERT_EQ(batch->GetRowCount(), 4);
+    ASSERT_EQ(batch->GetVectorCount(), 1);
+    auto* column = batch->Get(0);
+    ASSERT_FALSE(column->IsNull(0));
+    ASSERT_FALSE(column->IsNull(1));
+    EXPECT_EQ(batch->GetValueAt<int64_t>(0, 0), 1738946000111LL);
+    EXPECT_EQ(batch->GetValueAt<int64_t>(0, 1), -1);
+    EXPECT_TRUE(column->IsNull(2));
+    EXPECT_TRUE(column->IsNull(3));
 }
 
 TEST(CsvConversionTest, CsvRowVarCharVecBatchConversion)

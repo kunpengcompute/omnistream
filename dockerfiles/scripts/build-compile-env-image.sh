@@ -136,5 +136,4 @@ if [[ -n "${PROXY_URL}" ]]; then
 fi
 
 echo "Building ${IMAGE_TAG} from ${BASE_IMAGE}..."
-# 构建上下文必须是仓库根目录：dockerfiles/Dockerfile 里的 COPY dockerfiles/scripts 依赖该相对路径。
 docker build "${docker_build_args[@]}" "${REPO_ROOT}"

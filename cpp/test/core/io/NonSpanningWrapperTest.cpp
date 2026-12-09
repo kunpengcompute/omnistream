@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <limits>
 
 using namespace std;
 
@@ -256,4 +257,159 @@ TEST(NonSpanningWrapperTest, SpillingDeserializer_RejectsNegativeRecordLength)
     spanningDeserializer.setNextBuffer(negSingleBuf, 2);
     EXPECT_FALSE(spanningDeserializer.getNextRecord(target).isFullRecord());
     EXPECT_THROW(spanningDeserializer.setNextBuffer(negSingleBuf + 2, 4), std::invalid_argument);
+}
+
+TEST(NonSpanningWrapperTest, RejectsExhaustedUnsignedByteAndInvalidPosition)
+{
+    omnistream::datastream::NonSpanningWrapper input;
+    uint8_t source[] = {0xFF};
+    input.initializeFromMemoryBuffer(source, 1);
+    EXPECT_EQ(input.readUnsignedByte(), 255);
+    EXPECT_THROW(input.readUnsignedByte(), std::logic_error);
+    EXPECT_THROW(input.setPosition(std::numeric_limits<size_t>::max()), std::logic_error);
+    EXPECT_EQ(input.getPosition(), 1u);
+    EXPECT_THROW(input.initializeFromMemoryBuffer(source, -1), std::logic_error);
+    EXPECT_THROW(input.InitializeFromMemoryBuffer(source, 2, 1), std::logic_error);
+}
+
+TEST(NonSpanningWrapperTest, ReadFullyValidatesBothBuffersBeforeCopying)
+{
+    omnistream::datastream::NonSpanningWrapper input;
+    uint8_t source[] = {1, 2, 3, 4};
+    uint8_t destination[] = {9, 9, 9, 9};
+    input.initializeFromMemoryBuffer(source, 4);
+    EXPECT_THROW(input.readFully(destination, 4, -1, 1), std::logic_error);
+    EXPECT_THROW(input.readFully(destination, 4, 3, 2), std::logic_error);
+    EXPECT_THROW(input.readFully(destination, 4, 0, -1), std::logic_error);
+    EXPECT_THROW(input.readFully(nullptr, 4, 0, 1), std::logic_error);
+    EXPECT_EQ(input.getPosition(), 0u);
+    EXPECT_EQ(destination[3], 9);
+    input.readFully(destination, 4, 1, 3);
+    EXPECT_EQ(destination[0], 9);
+    EXPECT_EQ(destination[1], 1);
+    EXPECT_EQ(destination[3], 3);
+    EXPECT_THROW(input.readFully(destination, 4, 0, 2), std::logic_error);
+    EXPECT_EQ(input.getPosition(), 3u);
+    input.clear();
+    EXPECT_NO_THROW(input.readFully(nullptr, 0, 0, 0));
+}
+
+TEST(NonSpanningWrapperTest, ReadsBothBytesOfBigEndianUnsignedShort)
+{
+    omnistream::datastream::NonSpanningWrapper input;
+    uint8_t source[] = {0, 1, 1, 2, 0xFF, 0xFF, 0};
+    input.initializeFromMemoryBuffer(source, sizeof(source));
+    EXPECT_EQ(input.readUnsignedShort(), 1);
+    EXPECT_EQ(input.readUnsignedShort(), 258);
+    EXPECT_EQ(input.readUnsignedShort(), 65535);
+    EXPECT_THROW(input.readUnsignedShort(), std::logic_error);
+    EXPECT_EQ(input.getPosition(), 6u);
+}
+
+TEST(NonSpanningWrapperTest, UTFHandlesEmptyAsciiMultibyteAndTruncatedPayload)
+{
+    omnistream::datastream::NonSpanningWrapper input;
+    uint8_t source[] = {0, 0, 0, 2, 'O', 'K', 0, 3, 'A', 0xC2, 0xA2};
+    input.initializeFromMemoryBuffer(source, sizeof(source));
+    EXPECT_EQ(input.readUTF(), "");
+    EXPECT_EQ(input.readUTF(), "OK");
+    EXPECT_EQ(input.readUTF(), std::string("A\xA2", 2));
+    uint8_t truncated[] = {0, 2, 'A'};
+    input.initializeFromMemoryBuffer(truncated, sizeof(truncated));
+    EXPECT_THROW(input.readUTF(), std::logic_error);
+    EXPECT_EQ(input.getPosition(), 2u);
+}
+
+TEST(NonSpanningWrapperTest, HugeRecordHeaderDoesNotAllocateDeclaredPayload)
+{
+    // A four-byte INT_MAX header must remain partial rather than trying to allocate INT_MAX bytes.
+    const uint8_t header[] = {0x7F, 0xFF, 0xFF, 0xFF};
+    FixedBytesRecord target(0);
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer fullHeader;
+    fullHeader.setNextBuffer(header, 4);
+    EXPECT_FALSE(fullHeader.getNextRecord(target).isFullRecord());
+    fullHeader.clear();
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer splitHeader;
+    splitHeader.setNextBuffer(header, 2);
+    EXPECT_FALSE(splitHeader.getNextRecord(target).isFullRecord());
+    splitHeader.setNextBuffer(header + 2, 2);
+    EXPECT_FALSE(splitHeader.getNextRecord(target).isFullRecord());
+    splitHeader.clear();
+}
+
+TEST(NonSpanningWrapperTest, MalformedUTFReportsLargeByteOffsetSafely)
+{
+    std::vector<uint8_t> source(67, 'A');
+    source[0] = 0;
+    source[1] = 65;
+    source.back() = 0x80;
+    omnistream::datastream::NonSpanningWrapper input;
+    input.initializeFromMemoryBuffer(source.data(), static_cast<int>(source.size()));
+    try {
+        input.readUTF();
+        FAIL() << "Expected malformed UTF rejection";
+    } catch (const std::logic_error& error) {
+        EXPECT_NE(std::string(error.what()).find("64"), std::string::npos);
+    }
+}
+
+TEST(NonSpanningWrapperTest, ZeroLengthRecordsWorkWithFullAndSplitHeaders)
+{
+    const uint8_t header[] = {0, 0, 0, 0};
+    FixedBytesRecord target(0);
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer fullHeader;
+    fullHeader.setNextBuffer(header, 4);
+    EXPECT_TRUE(fullHeader.getNextRecord(target).isFullRecord());
+    omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer splitHeader;
+    splitHeader.setNextBuffer(header, 2);
+    EXPECT_FALSE(splitHeader.getNextRecord(target).isFullRecord());
+    splitHeader.setNextBuffer(header + 2, 2);
+    EXPECT_TRUE(splitHeader.getNextRecord(target).isFullRecord());
+}
+
+TEST(NonSpanningWrapperTest, SpanningChunkRejectsInvalidInput)
+{
+    omnistream::datastream::SpanningWrapper wrapper;
+    uint8_t source[] = {1};
+    EXPECT_THROW(wrapper.addNextChunkFromMemoryBuffer(source, -1), std::invalid_argument);
+    EXPECT_THROW(wrapper.addNextChunkFromMemoryBuffer(nullptr, 1), std::invalid_argument);
+    EXPECT_NO_THROW(wrapper.addNextChunkFromMemoryBuffer(nullptr, 0));
+}
+
+TEST(NonSpanningWrapperTest, ExportedUnconsumedBuffersCanResumeDeserialization)
+{
+    const uint8_t framed[] = {0, 0, 0, 3, 11, 12, 13, 0, 0, 0, 1, 99};
+    // Partial length header, partial body, and complete body with the next record as leftover.
+    for (int cut : {2, 5, 12}) {
+        omnistream::datastream::SpanningWrapper spanning;
+        if (cut == 2) {
+            spanning.lengthBuffer_->putBytes(framed, cut);
+        } else {
+            omnistream::datastream::NonSpanningWrapper partial;
+            partial.initializeFromMemoryBuffer(framed + 4, 1);
+            spanning.transferFrom(partial, 3);
+            if (cut > 5) {
+                spanning.addNextChunkFromMemoryBuffer(framed + 5, cut - 5);
+            }
+        }
+        auto* exported = spanning.GetUnconsumedSegment();
+        ASSERT_NE(exported, nullptr);
+        auto* segment = static_cast<MemorySegment*>(exported->GetSegment());
+        std::vector<uint8_t> saved(segment->getData(), segment->getData() + exported->GetSize());
+        exported->RecycleBuffer();
+        ASSERT_EQ(saved.size(), static_cast<size_t>(cut));
+        EXPECT_EQ(memcmp(saved.data(), framed, cut), 0);
+        omnistream::datastream::SpillingAdaptiveSpanningRecordDeserializer restored;
+        FixedBytesRecord first(3);
+        restored.setNextBuffer(saved.data(), static_cast<int>(saved.size()));
+        if (cut < 7) {
+            EXPECT_FALSE(restored.getNextRecord(first).isFullRecord());
+            restored.setNextBuffer(framed + cut, sizeof(framed) - cut);
+        }
+        ASSERT_TRUE(restored.getNextRecord(first).isFullRecord());
+        EXPECT_EQ(first.bytes(), (std::vector<uint8_t>{11, 12, 13}));
+        FixedBytesRecord second(1);
+        ASSERT_TRUE(restored.getNextRecord(second).isFullRecord());
+        EXPECT_EQ(second.bytes(), (std::vector<uint8_t>{99}));
+    }
 }

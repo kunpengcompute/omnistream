@@ -79,6 +79,9 @@ public:
 
     void setPosition(size_t position) override
     {
+        if (position > length_) {
+            THROW_LOGIC_EXCEPTION("Invalid non-spanning input position.");
+        }
         position_ = position;
     }
 
@@ -139,7 +142,7 @@ inline uint8_t NonSpanningWrapper::readByte()
 inline int NonSpanningWrapper::readInt()
 {
     // big endian
-    if (unlikely(position_ + sizeof(uint32_t) > length_)) {
+    if (unlikely(position_ > length_ || sizeof(uint32_t) > length_ - position_)) {
         // Handle error or throw exception
         THROW_LOGIC_EXCEPTION("EOFException");
     }
@@ -203,6 +206,9 @@ inline void NonSpanningWrapper::clear()
 
 inline void NonSpanningWrapper::initializeFromMemoryBuffer(const uint8_t* buffer, int limit)
 {
+    if (limit < 0 || (limit > 0 && buffer == nullptr)) {
+        THROW_LOGIC_EXCEPTION("Invalid non-spanning buffer bounds.");
+    }
     data_ = buffer;
     position_ = 0;
     length_ = static_cast<size_t>(limit);
@@ -215,6 +221,9 @@ inline void NonSpanningWrapper::initializeFromMemoryBuffer(const uint8_t* buffer
 
 inline void NonSpanningWrapper::InitializeFromMemoryBuffer(const uint8_t* buffer, int position, int limit)
 {
+    if (position < 0 || limit < 0 || position > limit || (limit > 0 && buffer == nullptr)) {
+        THROW_LOGIC_EXCEPTION("Invalid non-spanning buffer bounds.");
+    }
     data_ = buffer;
     position_ = position;
     length_ = limit;
@@ -239,6 +248,9 @@ inline int NonSpanningWrapper::copyContentTo(uint8_t* dst)
 
 inline int NonSpanningWrapper::readUnsignedByte()
 {
+    if (!hasRemaining()) {
+        THROW_LOGIC_EXCEPTION("readUnsignedByte EOFException");
+    }
     return static_cast<int>(data_[position_++]);
 }
 
@@ -259,6 +271,13 @@ inline int64_t NonSpanningWrapper::readLong()
 
 inline void NonSpanningWrapper::readFully(uint8_t* buffer, int capacity, int offset, int length)
 {
+    if (capacity < 0 || offset < 0 || length < 0 || offset > capacity || length > capacity - offset ||
+        position_ > length_ || static_cast<size_t>(length) > length_ - position_ || (length > 0 && buffer == nullptr)) {
+        THROW_LOGIC_EXCEPTION("readFully invalid bounds or EOFException");
+    }
+    if (length == 0) {
+        return;
+    }
     size_t ulength = static_cast<size_t>(length);
     std::copy(data_ + position_, data_ + position_ + ulength, buffer + offset);
     position_ += ulength;
@@ -267,6 +286,9 @@ inline void NonSpanningWrapper::readFully(uint8_t* buffer, int capacity, int off
 inline std::string NonSpanningWrapper::readUTF()
 {
     auto utflen = readUnsignedShort();
+    if (utflen > remaining()) {
+        THROW_LOGIC_EXCEPTION("readUTF EOFException");
+    }
     byteArr.clear();
     byteArr.resize(utflen);
     charArr.clear();
@@ -313,7 +335,7 @@ inline std::string NonSpanningWrapper::readUTF()
                 }
                 char2 = (int)byteArr[count - 1];
                 if (unlikely((char2 & 0xC0) != 0x80)) {
-                    THROW_LOGIC_EXCEPTION("malformed input around byte " + count);
+                    THROW_LOGIC_EXCEPTION("malformed input around byte " + std::to_string(count));
                 }
                 charArr[chararrCount++] = (char)(((c & 0x1F) << 6) | (char2 & 0x3F));
                 break;
@@ -326,29 +348,27 @@ inline std::string NonSpanningWrapper::readUTF()
                 char2 = (int)byteArr[count - 2];
                 char3 = (int)byteArr[count - 1];
                 if (unlikely(((char2 & 0xC0) != 0x80) || ((char3 & 0xC0) != 0x80))) {
-                    THROW_LOGIC_EXCEPTION("malformed input around byte " + (count - 1));
+                    THROW_LOGIC_EXCEPTION("malformed input around byte " + std::to_string(count - 1));
                 }
                 charArr[chararrCount++] = (char)(((c & 0x0F) << 12) | ((char2 & 0x3F) << 6) | (char3 & 0x3F));
                 break;
             default:
                 /* 10xx xxxx, 1111 xxxx */
-                THROW_LOGIC_EXCEPTION("malformed input around byte " + count);
+                THROW_LOGIC_EXCEPTION("malformed input around byte " + std::to_string(count));
         }
     }
 
-    return std::string(charArr.data(), charArr.size());
+    return chararrCount == 0 ? std::string() : std::string(charArr.data(), chararrCount);
 }
 
 inline int NonSpanningWrapper::readUnsignedShort()
 {
     // big endian
-    if (unlikely(position_ + sizeof(uint16_t) > length_)) {
+    if (unlikely(position_ > length_ || sizeof(uint16_t) > length_ - position_)) {
         // Handle error or throw exception
         THROW_LOGIC_EXCEPTION("readUnsignedShort EOFException");
     }
-    int value =
-        (((static_cast<uint16_t>(data_[position_]) & 0xFF00) >> 8) | (static_cast<uint16_t>(data_[position_]) << 8)) &
-        0xffff;
+    int value = (static_cast<uint16_t>(data_[position_]) << 8) | data_[position_ + 1];
     position_ += sizeof(uint16_t);
 
     return value;

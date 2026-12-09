@@ -50,7 +50,8 @@ void RecordWriter::serializeRecord(DataOutputSerializer& serializer, IOReadableW
 {
     int currentPos = serializer.length();
     // LOG(">>>> currentPos " + std::to_string(currentPos))
-    serializer.setPositionUnsafe(4 + currentPos);
+    serializer.expandDataBuffer(4);
+    serializer.setPosition(currentPos + 4);
 
     // write data
     record->write(serializer);

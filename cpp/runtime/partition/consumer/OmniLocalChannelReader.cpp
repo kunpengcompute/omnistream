@@ -246,10 +246,11 @@ void OmniLocalChannelReader::setRowDataToPtr(
     BinaryRowDataSerializer* binaryRowDataSerializer = new BinaryRowDataSerializer(vectorBatchCol);
     omnistream::datastream::StreamElementSerializer streamElementSerializer(binaryRowDataSerializer);
 
-    DataOutputSerializer* valueOutputSerializer = new DataOutputSerializer(4);
+    DataOutputSerializer* valueOutputSerializer = new DataOutputSerializer();
 
     OutputBufferStatus* valueOutputBufferStatus = new OutputBufferStatus();
     valueOutputSerializer->setBackendBuffer(valueOutputBufferStatus);
+    valueOutputSerializer->expandDataBuffer(4);
     StreamRecord streamRecord;
     streamRecord.setValue(binaryRowData);
     if (element != nullptr && element->getTimestamps() != nullptr) {
@@ -311,9 +312,10 @@ void OmniLocalChannelReader::WrapBufferInfoIntoBinaryRowDataInfo(
             auto* watermark = dynamic_cast<Watermark*>(streamElement);
 
             omnistream::datastream::StreamElementSerializer streamElementSerializer(nullptr);
-            auto* valueOutputSerializer = new DataOutputSerializer(4);
+            auto* valueOutputSerializer = new DataOutputSerializer();
             auto* valueOutputBufferStatus = new OutputBufferStatus();
             valueOutputSerializer->setBackendBuffer(valueOutputBufferStatus);
+            valueOutputSerializer->expandDataBuffer(4);
             valueOutputSerializer->setPosition(4);
             streamElementSerializer.serialize(watermark, *valueOutputSerializer);
             valueOutputSerializer->writeIntUnsafe(valueOutputSerializer->length() - 4, 0);
