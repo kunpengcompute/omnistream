@@ -31,13 +31,13 @@
 
 本软件包、版本文档、产品文档经过防病毒软件扫描，未发现病毒。详细信息如下：
 
-| 项目                | 内容                 |
-|-------------------|--------------------|
-| Engine Name       | clamav             |
-| Engine Version    | 1.0.9              |
-| Virus Lib Version | 28135              |
-| Scan Time         | 2026-09-30 15:42:47 |
-| Scan Result       | OK                 |
+| 项目             | 内容                  |
+|----------------|---------------------|
+| Engine Name    | clamav              |
+| Engine Version | 1.0.9               |
+| Known Viruses  | 3628221             |
+| Scan Time      | 2026-12-30 15:48:21 |
+| Scan Result    | OK                  |
 
 ## V1.5.0
 
