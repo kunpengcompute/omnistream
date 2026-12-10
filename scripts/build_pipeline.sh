@@ -15,6 +15,7 @@ mkdir -p $OMNI_HOME/include
 dependency_root="$(realpath  "$project_root/3rdparty")"
 mkdir -p $dependency_root
 
+orig_home="${HOME:-}"
 # todo: test
 export HOME=$project_root/3rdparty
 
@@ -64,6 +65,30 @@ function build_java() {
         echo "Error: Failed to build Java project"
         exit 1
     }
+}
+
+function build_depth_boost() {
+    echo "$(date) Start building depth_boost..."
+    (
+        if [[ -n "$orig_home" ]]; then
+            export HOME="$orig_home"
+        fi
+        export JOBS="$num_cpus"
+        local_mvn_args=(-Dmaven.wagon.http.ssl.insecure=true)
+        if [[ -n "${DEPTH_BOOST_MVN_ARGS:-}" ]]; then
+            read -r -a extra_mvn_args <<< "$DEPTH_BOOST_MVN_ARGS"
+            local_mvn_args+=("${extra_mvn_args[@]}")
+        fi
+        rm -rf "$project_root/depth_boost/build/native" &&
+            bash "$project_root/depth_boost/build.sh" "${local_mvn_args[@]}"
+    ) || {
+        echo "Error: Failed to build depth_boost"
+        exit 1
+    }
+
+    local depth_boost_jar="$project_root/depth_boost/dist/000-boostkit-omnistream-depth-boost.jar"
+    cp -f "$depth_boost_jar" "$OMNI_HOME/lib/"
+    echo "$(date) Finish building depth_boost: $depth_boost_jar"
 }
 
 function build_json() {
@@ -359,6 +384,7 @@ if  [[ $# -gt 0 ]]; then
             # Build C++, Java, dependencies, no need to build googletest dependency
             # build_rdkafka
             build_cpp $2 "OFF"
+            build_depth_boost
             ;;
         -g|--gccopt)
             # Build C++, Java, dependencies, no need to build googletest dependency
