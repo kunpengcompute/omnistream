@@ -136,6 +136,10 @@ void StreamCalcBatch::open()
         std::unordered_map<std::string, std::string> configMap;
         configMap[omniruntime::config::QueryConfig::KPreferVectorizationExpression] = "true";
         configMap[omniruntime::config::QueryConfig::KIsOverFlowASNull] = "false";
+        // Flink Calc is the only frontend routed through StreamCalcBatch. Mark it
+        // explicitly so the vectorized decimal arithmetic can follow Flink
+        // semantics without affecting Spark/JNI (which may also prefer vectorization).
+        configMap[omniruntime::config::QueryConfig::KDecimalArithmeticSemantics] = "flink";
         if (description_.contains("sessionTimezone") && !description_["sessionTimezone"].is_null()) {
             auto tz = description_["sessionTimezone"].get<std::string>();
             if (!tz.empty()) {
