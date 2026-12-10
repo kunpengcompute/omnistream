@@ -94,20 +94,20 @@
 表中带链接的组件可通过链接获取对应源码，其余组件的获取方式如下：
 
 - GCC、CMake：由编译环境镜像通过系统软件源安装；JDK由install-dependencies.sh下载并安装。
-- BoostKit-ksl（正则加速库）、BoostKit-kaccjson（C++版JSON实现，UDF翻译工具中使用其替换Gson）：由[install-dependencies.sh](../../scripts/install-dependencies.sh)从鲲鹏社区软件包仓库下载后安装。
+- BoostKit-ksl（正则加速库）、BoostKit-kaccjson（C++版JSON实现，UDF翻译工具中使用其替换Gson）：由[install-dependencies.sh](../../dockerfiles/scripts/install-dependencies.sh)从鲲鹏社区软件包仓库下载后安装。
 - OmniOperator：由install-dependencies.sh从[OmniOperator仓库](https://gitcode.com/openeuler/OmniOperator)克隆源码后编译安装，其编译产物同时提供OmniRuntime的头文件和库文件。
 - LLVM、googletest（C++单元测试框架）、jemalloc（内存分配器）、nlohmann json（JSON解析库）、snappy（压缩库）、rocksdb（嵌入式存储引擎）、xxHash（非加密哈希算法库）、libboundscheck（C安全函数库）：由install-dependencies.sh克隆源码后编译安装。
 
 ## 搭建编译环境
 
-仓内脚本[build-compile-env-image.sh](../../scripts/build-compile-env-image.sh)使用[Dockerfile](../../scripts/Dockerfile)和[install-dependencies.sh](../../scripts/install-dependencies.sh)构建编译环境镜像。脚本用法可通过`scripts/build-compile-env-image.sh --help`查看。执行该脚本前，请确认宿主机已安装Docker且磁盘空间充足。
+仓内脚本[build-compile-env-image.sh](../../dockerfiles/scripts/build-compile-env-image.sh)使用[Dockerfile](../../dockerfiles/Dockerfile)和[install-dependencies.sh](../../dockerfiles/scripts/install-dependencies.sh)构建编译环境镜像。脚本用法可通过`dockerfiles/scripts/build-compile-env-image.sh --help`查看。执行该脚本前，请确认宿主机已安装Docker且磁盘空间充足。
 
 以openEuler-22.03-lts-sp4操作系统为例，使用方式如下：
 
 1. 执行脚本，构建容器镜像。
 
     ```bash
-    bash scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64
+    bash dockerfiles/scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64
     ```
 
     第一个参数指定操作系统，支持`openeuler-22.03-lts-sp4`和`openeuler-24.03-lts-sp4`。第二个参数指定CPU架构，当前脚本支持`aarch64`。如需通过代理下载依赖，可追加`--proxy <url>`选项，例如`--proxy http://proxy.example.com:8080`。

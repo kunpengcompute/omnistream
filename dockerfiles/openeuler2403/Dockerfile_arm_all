@@ -21,8 +21,12 @@ RUN rm -rf /etc/yum.repos.d/* && touch /etc/yum.repos.d/openEuler.repo \
 && echo "gpgcheck=0                                                                                                        " >> /etc/yum.repos.d/openEuler.repo \
 && yum clean all && yum makecache
 
-COPY .gitcode/dockerfiles/scripts /opt/docker_build_scripts
+COPY dockerfiles/scripts /opt/docker_build_scripts
 
+# 依赖编译并行度，可由 build-compile-env-image.sh 的 --build-arg 覆盖。
+ARG BUILD_PARALLELISM=32
+
+####  install hadoop need jdk1.8  ####
 RUN ls -al /opt/docker_build_scripts \
 && bash /opt/docker_build_scripts/install-dependencies.sh --install-base-pkgs \
 && bash /opt/docker_build_scripts/install-dependencies.sh --install-all-tools \
@@ -32,11 +36,12 @@ RUN ls -al /opt/docker_build_scripts \
 && export PATH="${MAVEN_HOME}/bin:${JAVA_HOME}/bin:/usr/local/bin:${PATH}" \
 && bash /opt/docker_build_scripts/install-dependencies.sh --setup maven \
 && bash /opt/docker_build_scripts/install-dependencies.sh --install-all-operator-libs \
+&& bash /opt/docker_build_scripts/install-dependencies.sh --install-all-boostkit-libs \
 && rm -rf "/root/build_cache/" && rm -rf /tmp
 
-ENV LANG=C.utf8 \
-    LC_ALL=C.utf8 \
-    LANGUAGE=C.utf8
+RUN localedef --no-archive -i en_US -f UTF-8 en_US.UTF-8 && \
+    echo 'LANG="en_US.UTF-8"' > /etc/locale.conf
+ENV LANG=en_US.UTF-8
 
 ENV Jenkins_USER=jenkins \
     Jenkins_GROUP=jenkins \
@@ -49,8 +54,8 @@ RUN set -x \
     && useradd -c "Jenkins user" -d "/home/${Jenkins_USER}" -u "${Jenkins_UID}" -g "${Jenkins_GID}" -m "${Jenkins_USER}" \
     && echo "${Jenkins_USER} ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers \
     && mkdir -p "/home/${Jenkins_USER}/.jenkins" "${AGENT_WORKDIR}" /tmp \
-    && chown -R "${Jenkins_UID}:${Jenkins_GID}" /tmp ${AGENT_WORKDIR} \
-    && chmod -R 755 /tmp ${AGENT_WORKDIR}
+    && chown -R "${Jenkins_UID}:${Jenkins_GID}" ${AGENT_WORKDIR} \
+    && chmod -R 755 ${AGENT_WORKDIR}
 
 USER ${Jenkins_USER}
 VOLUME ["/home/jenkins/.jenkins","/home/jenkins/agent"]

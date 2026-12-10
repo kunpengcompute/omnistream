@@ -62,14 +62,14 @@
 
 ### Setting Up the Compilation Environment
 
-Based on [Dockerfile](../../scripts/Dockerfile) and [install-dependencies.sh](../../scripts/install-dependencies.sh), the in-repository script [build-compile-env-image.sh](../../scripts/build-compile-env-image.sh) can quickly set up a container environment containing all the dependencies mentioned above. For specific usage, run `scripts/build-compile-env-image.sh --help`.
+Based on [Dockerfile](../../dockerfiles/Dockerfile) and [install-dependencies.sh](../../dockerfiles/scripts/install-dependencies.sh), the in-repository script [build-compile-env-image.sh](../../dockerfiles/scripts/build-compile-env-image.sh) can quickly set up a container environment containing all the dependencies mentioned above. For specific usage, run `scripts/build-compile-env-image.sh --help`.
 
 Taking the openEuler 22.03 LTS SP4 OS as an example, the usage is as follows:
 
 1. Run the script to build a container image.
 
     ```bash
-    bash scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64
+    bash dockerfiles/scripts/build-compile-env-image.sh openeuler-22.03-lts-sp4 aarch64
     ```
 
     After the script finishes executing (which takes about 1 hour), the image is loaded into the host machine. The default image tag is `omnistream-compile-env:openeuler-22.03-lts-sp4-aarch64-<date>`, where `<date>` is the date when the image was built, for example, `20260909`.

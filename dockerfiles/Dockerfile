@@ -33,10 +33,12 @@ ENV LANG=en_US.UTF-8
 # Ignore SSL certificate verification in Git
 RUN git config --global http.sslVerify false
 
-COPY .gitcode/dockerfiles/scripts /root/scripts
+COPY dockerfiles/scripts /root/scripts
 SHELL ["/bin/bash", "-lc"]
 
 # Install dependencies.
+RUN bash /root/scripts/install-dependencies.sh --install cmake-3.28.2
+RUN bash /root/scripts/install-dependencies.sh --install maven-3.9.9
 RUN bash /root/scripts/install-dependencies.sh --install llvm-15.0.4
 RUN bash /root/scripts/install-dependencies.sh --install googletest-1.11.0
 RUN bash /root/scripts/install-dependencies.sh --install jemalloc-5.3.0
@@ -57,5 +59,19 @@ RUN bash /root/scripts/install-dependencies.sh --install omnioperator-master
 
 # Recommended ports to expose: 22 SSH; 8081 Flink UI; 5005/5006 JVM remote debugging.
 EXPOSE 22 8081 5005 5006
+
+# A single ENV instruction cannot expand variables set in the same instruction, so the
+# paths below are written out in full to avoid empty entries such as ".../lib:".
+ENV LANG=C.UTF-8 \
+    JAVA_HOME=/opt/buildtools/bisheng-jdk-17.0.18 \
+    MAVEN_HOME=/opt/buildtools/apache-maven-3.9.9 \
+    CMAKE_ROOT=/opt/buildtools/cmake-3.28.2-linux-aarch64/share \
+    MAVEN_OPTS="-Dmaven.repo.local=/root/build_cache/.maven_cache" \
+    PATH=/opt/buildtools/apache-maven-3.9.9/bin:/opt/buildtools/bisheng-jdk-17.0.18/bin:${PATH} \
+    CLASSPATH=/opt/buildtools/bisheng-jdk-17.0.18/lib \
+    LD_LIBRARY_PATH=/opt/buildtools/bisheng-jdk-17.0.18/lib:/opt/buildtools/bisheng-jdk-17.0.18/lib/server:/usr/local/lib \
+    LIBRARY_PATH=/opt/buildtools/bisheng-jdk-17.0.18/lib:/opt/buildtools/bisheng-jdk-17.0.18/lib/server:/usr/local/lib \
+    C_INCLUDE_PATH=/opt/buildtools/rapidjson/include:/opt/buildtools:/usr/local/include \
+    CPLUS_INCLUDE_PATH=/opt/buildtools/rapidjson/include:/opt/buildtools:/usr/local/include
 
 ENTRYPOINT ["/bin/bash"]

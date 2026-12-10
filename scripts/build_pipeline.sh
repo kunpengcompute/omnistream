@@ -76,111 +76,8 @@ function build_java() {
     }
 }
 
-function build_json() {
-   json_src_dir="$dependency_root/json"
-   cd $json_src_dir
-   mkdir -p build
-   cd build
-   cmake ..
-   make -j$num_cpus
-   sudo make install
-}
-
-function build_google_test() {
-   dep_src_dir="$dependency_root/googletest"
-   cd  $dep_src_dir
-   mkdir -p build
-   cd build
-   cmake ..
-make -j$num_cpus
-   sudo make install
-}
-
-function build_jemalloc() {
-   dep_src_dir="$dependency_root/jemalloc"
-   cd  $dep_src_dir
-   ./autogen.sh --disable-initial-exec-tls
-   make -j$num_cpus
-   sudo make install
-}
-
-function build_rdkafka() {
-   dep_src_dir="$dependency_root/rdkafka"
-   cd  $dep_src_dir
-   git apply "${cpp_root}/connector/kafka/omni_kafka_opt.patch"
-   ./configure --CFLAGS="-O3" --CXXFLAGS="-O3"
-   make -j$num_cpus
-   sudo make install
-}
-
 function build_rdkafka_gccopt() {
    sh $script_dir/build_gcc.sh rdkafka
-}
-
-function build_abseil() {
-   dep_src_dir="$dependency_root/abseil-cpp"
-   cd  $dep_src_dir
-   mkdir -p build
-   cd build
-   cmake .. -DBUILD_SHARED_LIBS=ON
-   make -j$num_cpus
-   sudo make install
-}
-
-function build_re2() {
-   dep_src_dir="$dependency_root/re2"
-   cd  $dep_src_dir
-   mkdir -p build
-   cd build
-   cmake .. -DBUILD_SHARED_LIBS=ON
-   make -j$num_cpus
-   sudo make install
-}
-
-
-function build_xxhash() {
-   dep_src_dir="$dependency_root/xxHash"
-   cd  $dep_src_dir
-   mkdir -p build
-   cd build
-   cmake ../cmake_unofficial
-   cmake --build .
-   sudo cmake --build . --target install
-}
-
-
-function build_gflags() {
-   dep_src_dir="$dependency_root/gflags"
-   cd  $dep_src_dir
-   mkdir -p build
-   cd build
-   cmake -DBUILD_SHARED_LIBS=ON ..
-   make -j$num_cpus
-   sudo make install
-}
-
-function build_snappy() {
-   dep_src_dir="$dependency_root/snappy"
-   cd  $dep_src_dir
-   tar -zxvf snappy-1.1.10.tar.gz
-   cd snappy-1.1.10
-   patch -p1 < ../add-option-to-enable-rtti-set-default-to-current-ben.patch
-   patch -p1 < ../remove-dependency-on-google-benchmark-and-gmock.patch
-   mkdir -p build
-   cd build
-   cmake -DSNAPPY_BUILD_BENCHMARKS=OFF -DSNAPPY_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON  ..
-   make -j$num_cpus
-   sudo make install
-}
-
-function build_rocksdb() {
-   dep_src_dir="$dependency_root/rocksdb"
-   cd  $dep_src_dir
-   mkdir -p build
-   cd build
-   cmake .. -DWITH_SNAPPY=1 -DCMAKE_BUILD_TYPE=Release -DUSE_RTTI=1 -DWITH_GFLAGS=0
-   make -j$num_cpus
-   sudo make install
 }
 
 # llvm installation takes too much time, we have installed it as part of the compile tools
@@ -353,7 +250,6 @@ if  [[ $# -gt 0 ]]; then
             ;;
         -c|--cpp)
             # Build C++ dependency
-            # build_rdkafka
             # Build C++ project (implement this function)
             echo "Building C++ project..."
 	          build_cpp $2 "OFF"
@@ -361,13 +257,11 @@ if  [[ $# -gt 0 ]]; then
         -j|--java)
             ;;
         -u|--unit-test)
-            # build_rdkafka
             build_cpp coverage "ON"
             run_test_with_mode coverage
             ;;
         -a|--all)
             # Build C++, Java, dependencies, no need to build googletest dependency
-            # build_rdkafka
             build_cpp $2 "OFF"
             ;;
         -g|--gccopt)

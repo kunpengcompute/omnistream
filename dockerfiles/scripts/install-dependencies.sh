@@ -86,14 +86,14 @@ readonly -a base_pkgs=(
 usage() {
     cat <<'EOF'
 Usage:
-  bash scripts/install-dependencies.sh --install <component>
-  bash scripts/install-dependencies.sh --install-base-pkgs
-  bash scripts/install-dependencies.sh --install-all-tools
-  bash scripts/install-dependencies.sh --install-all-libs
-  bash scripts/install-dependencies.sh --install-all-boostkit-libs
-  bash scripts/install-dependencies.sh --install-all-operator-libs
-  bash scripts/install-dependencies.sh --setup <type>
-  bash scripts/install-dependencies.sh --help
+  bash dockerfiles/scripts/install-dependencies.sh --install <component>
+  bash dockerfiles/scripts/install-dependencies.sh --install-base-pkgs
+  bash dockerfiles/scripts/install-dependencies.sh --install-all-tools
+  bash dockerfiles/scripts/install-dependencies.sh --install-all-libs
+  bash dockerfiles/scripts/install-dependencies.sh --install-all-boostkit-libs
+  bash dockerfiles/scripts/install-dependencies.sh --install-all-operator-libs
+  bash dockerfiles/scripts/install-dependencies.sh --setup <type>
+  bash dockerfiles/scripts/install-dependencies.sh --help
 
 Options:
   --install <component>              Install one component
