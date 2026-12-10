@@ -457,6 +457,10 @@ void RowTimeRowsBoundedPrecedingFunction::onTimer(
         // Drained buckets (state entry removed) whose rows are still being
         // referenced by this round's retraction are freed after the loop.
         std::vector<std::vector<RowData*>*> drainedBuckets;
+        // Set when the tail's partial-retraction write-back freed "inputs"
+        // itself (RocksDB only, retracted bucket == firing bucket): the
+        // inputs cleanup below must not touch that vector again.
+        bool inputsFreedInTail = false;
 
         std::vector<RowData*>* retractList = nullptr;
         int64_t retractTs = INT64_MAX;
@@ -542,6 +546,13 @@ void RowTimeRowsBoundedPrecedingFunction::onTimer(
         // inputState.contains(retractTs) && retractCnt > 0 -> subList.clear +
         // put; a null retractList means nothing was retracted this round).
         if (retractList != nullptr && retractCnt > 0) {
+            // The retracted prefix rows are this function's own copies
+            // (buckets store input->copy()); once retracted nothing
+            // references them anymore, so free the rows before dropping
+            // the pointers - erase() alone would leak them on both backends.
+            for (auto it = retractList->begin(); it != retractList->begin() + retractCnt; ++it) {
+                delete *it;
+            }
             retractList->erase(retractList->begin(), retractList->begin() + retractCnt);
             BinaryRowData* retractKey = makeTsKeyRow(retractTs);
             inputState->put(retractKey, retractList);
@@ -551,6 +562,13 @@ void RowTimeRowsBoundedPrecedingFunction::onTimer(
                     delete row;
                 }
                 delete retractList;
+                if (retractList == inputs) {
+                    // The partially retracted bucket was the firing bucket
+                    // itself: "inputs" is the very vector just freed, so the
+                    // inputs cleanup below must not touch it again.
+                    inputsFreedInTail = true;
+                }
+                retractList = nullptr;
             }
             // Heap: the state keeps storing this very vector pointer, so it
             // stays alive; the RocksDB put() serialised it and retains
@@ -576,7 +594,7 @@ void RowTimeRowsBoundedPrecedingFunction::onTimer(
         // copy is ours to free (the backend has its own serialised form); on
         // heap it is the backend-owned vector unless this round's evictions
         // removed the timestamp (inputs == a drained vector - free it once).
-        if (backend == 2) {
+        if (backend == 2 && !inputsFreedInTail) {
             bool inputsAlsoDrained = false;
             for (auto* drained : drainedBuckets) {
                 if (drained == inputs) {
@@ -675,7 +693,11 @@ RowData* RowTimeRowsBoundedPrecedingFunction::materialiseRow(omnistream::VectorB
                     batch->Get(i))
                               ->GetValue(rowId);
                 auto u32Str = std::make_unique<std::u32string>(str.begin(), str.end());
-                row->setString(i, new BinaryStringData(u32Str.get()));
+                // setString copies the bytes into the row's own segments and
+                // takes no ownership of the wrapper, so it must be a plain
+                // stack object (a bare `new` here would leak: nobody frees it).
+                BinaryStringData strData(u32Str.get());
+                row->setString(i, &strData);
                 break;
             }
             default: {
@@ -713,8 +735,24 @@ omnistream::VectorBatch* RowTimeRowsBoundedPrecedingFunction::createOutputBatch(
         std::vector<RowData*>& src = isValueCol ? collectedAggValues : collectedRows;
 
         switch (LogicalType::flinkTypeToOmniTypeId(outputTypes[colIndex])) {
+            case DataTypeId::OMNI_DECIMAL64: {
+                // DECIMAL64 shares the int64 physical slot but must keep its
+                // own vector type id: downstream readers dispatch on
+                // GetTypeId() (e.g. decimal sink formatting) and would treat
+                // a default-constructed int64 vector as a plain LONG. Same
+                // explicit-id convention as StreamCalcBatch/StreamingJoinOperator.
+                auto* vector = new omniruntime::vec::Vector<int64_t>(numRows, DataTypeId::OMNI_DECIMAL64);
+                for (int rowIndex = 0; rowIndex < numRows; ++rowIndex) {
+                    if (src[rowIndex]->isNullAt(srcCol)) {
+                        vector->SetNull(rowIndex);
+                    } else {
+                        vector->SetValue(rowIndex, *src[rowIndex]->getLong(srcCol));
+                    }
+                }
+                outputBatch->Append(vector);
+                break;
+            }
             case DataTypeId::OMNI_LONG:
-            case DataTypeId::OMNI_DECIMAL64:
             case DataTypeId::OMNI_TIME_WITHOUT_TIME_ZONE:
             case DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
             case DataTypeId::OMNI_TIMESTAMP_WITH_TIME_ZONE:
