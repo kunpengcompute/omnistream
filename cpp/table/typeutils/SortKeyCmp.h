@@ -38,10 +38,10 @@ public:
     {
     }
 
-    bool operator()(RowData* left, RowData* right) const
+    bool operator()(RowData* left, RowData* right, const std::vector<int>* fields = nullptr) const
     {
         for (size_t i = 0; i < typeIds_.size(); ++i) {
-            const int cmp = compareColumn(left, right, static_cast<int>(i));
+            const int cmp = compareColumn(left, right, fields == nullptr ? static_cast<int>(i) : fields->at(i), i);
             if (cmp != 0) {
                 return cmp < 0;
             }
@@ -53,7 +53,7 @@ private:
     // Returns -1/0/+1 for left vs right in the total order of one sort column. Nulls sit
     // at the requested end (nullsIsLast) independent of the ascending/descending flip;
     // the flip applies to the non-null value comparison only (mirrors Flink's codegen).
-    int compareColumn(RowData* left, RowData* right, int idx) const
+    int compareColumn(RowData* left, RowData* right, int idx, size_t sortIndex) const
     {
         const bool leftNull = left->isNullAt(idx);
         const bool rightNull = right->isNullAt(idx);
@@ -61,13 +61,13 @@ private:
             return 0;
         }
         if (leftNull) {
-            return nullsIsLast_[idx] ? 1 : -1;
+            return nullsIsLast_[sortIndex] ? 1 : -1;
         }
         if (rightNull) {
-            return nullsIsLast_[idx] ? -1 : 1;
+            return nullsIsLast_[sortIndex] ? -1 : 1;
         }
         int cmp = 0;
-        switch (typeIds_[idx]) {
+        switch (typeIds_[sortIndex]) {
             case omniruntime::type::DataTypeId::OMNI_INT:
             case omniruntime::type::DataTypeId::OMNI_DATE32: {
                 const int lv = *left->getInt(idx);
@@ -116,7 +116,7 @@ private:
             default:
                 THROW_LOGIC_EXCEPTION("SortKeyCmp: unsupported sort key column type");
         }
-        return ascending_[idx] ? cmp : -cmp;
+        return ascending_[sortIndex] ? cmp : -cmp;
     }
 
     std::vector<omniruntime::type::DataTypeId> typeIds_;

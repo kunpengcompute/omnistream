@@ -197,6 +197,24 @@ TEST(AppendOnlyTopNMetadataTest, ReuseMetadataAndReleaseAtOperatorClose)
     }
 }
 
+TEST(AppendOnlyTopNMetadataTest, SharedOutputPreservesEachRowsTimestamp)
+{
+    for (const std::string backend : {"HashMapStateBackend", "EmbeddedRocksDBStateBackend"}) {
+        SCOPED_TRACE(backend);
+        BoundaryOutput output;
+        auto* op = omnistream::openAppendOnlyTopN(omnistream::makeRankConfig(true, true, 2), &output, true, backend, true);
+        auto* batch = omnistream::makeLongBatch({0, 0}, {20, 30}, {1, 2});
+        batch->setTimestamp(0, 1000);
+        batch->setTimestamp(1, 2000);
+        op->processBatch(new StreamRecord(batch));
+        ASSERT_EQ(2u, output.rows.size());
+        EXPECT_EQ(2000, std::get<6>(output.rows[0]));
+        EXPECT_EQ(1000, std::get<6>(output.rows[1]));
+        op->close();
+        delete op;
+    }
+}
+
 // Fault injection uses a real RocksDB failure: write to a dropped CF. Keep
 // this test-only access off the production state API and its virtual table.
 struct RankStateTestAccess {
