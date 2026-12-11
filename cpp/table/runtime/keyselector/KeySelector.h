@@ -179,22 +179,28 @@ K KeySelector<K>::getKey(RowData* input)
     } else if constexpr (isRowKey_) {
         BinaryRowData* key = BinaryRowData::createBinaryRowDataWithMem(keyColTypeIds.size());
         for (size_t i = 0; i < keyColIndices.size(); ++i) {
+            const auto inputCol = keyColIndices[i];
+            if (input->isNullAt(inputCol)) {
+                key->setNullAt(i);
+                continue;
+            }
+
             switch (keyColTypeIds[i]) {
                 case OMNI_LONG:
                 case OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE:
                 case OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
                 case OMNI_TIMESTAMP:
-                case OMNI_TIME_WITHOUT_TIME_ZONE: key->setLong(i, input->getLong(keyColIndices[i])); break;
+                case OMNI_TIME_WITHOUT_TIME_ZONE: key->setLong(i, input->getLong(inputCol)); break;
                 case OMNI_VARCHAR:
                 case OMNI_CHAR: {
-                    std::string_view sv = input->getStringView(keyColIndices[i]);
+                    std::string_view sv = input->getStringView(inputCol);
                     key->setStringView(i, sv);
                     break;
                 }
                 case OMNI_INT:
-                case OMNI_DATE32: key->setInt(i, *input->getInt(keyColIndices[i])); break;
-                case OMNI_DOUBLE: key->setDouble(i, *input->getDouble(keyColIndices[i])); break;
-                case OMNI_BOOLEAN: key->setBool(i, *input->getBool(keyColIndices[i])); break;
+                case OMNI_DATE32: key->setInt(i, *input->getInt(inputCol)); break;
+                case OMNI_DOUBLE: key->setDouble(i, *input->getDouble(inputCol)); break;
+                case OMNI_BOOLEAN: key->setBool(i, *input->getBool(inputCol)); break;
                 default: THROW_LOGIC_EXCEPTION("Key type not supported, typeId: " << keyColTypeIds[i]);
             }
         }
