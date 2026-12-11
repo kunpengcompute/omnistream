@@ -6,6 +6,22 @@
 #include <OmniOperatorJIT/core/test/util/test_util.h>
 #include <utility>
 
+TEST(KeySelectorTest, RowDataKeyDistinguishesNullFromZero)
+{
+    KeySelector<RowData*> selector({omniruntime::type::OMNI_LONG}, {1});
+    auto row = std::unique_ptr<BinaryRowData>(BinaryRowData::createBinaryRowDataWithMem(2));
+    row->setLong(0, 7L);
+    row->setNullAt(1);
+    auto nullKey = std::unique_ptr<RowData>(selector.getKey(row.get()));
+
+    row->setLong(1, 0L);
+    auto zeroKey = std::unique_ptr<RowData>(selector.getKey(row.get()));
+
+    EXPECT_TRUE(nullKey->isNullAt(0));
+    EXPECT_FALSE(zeroKey->isNullAt(0));
+    EXPECT_FALSE(*nullKey == *zeroKey);
+}
+
 TEST(KeySelectorTest, SelectFromVB)
 {
     // Create the input VB
