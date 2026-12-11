@@ -56,6 +56,11 @@
 #include "table/runtime/operators/overaggregate/ProcTimeUnboundedPrecedingFunction.h"
 #include "table/runtime/operators/overaggregate/ProcTimeRowsBoundedPrecedingFunction.h"
 #include "table/runtime/operators/overaggregate/ProcTimeRangeBoundedPrecedingFunction.h"
+#include "table/runtime/operators/overaggregate/AbstractRowTimeUnboundedPrecedingOver.h"
+#include "table/runtime/operators/overaggregate/RowTimeRowsUnboundedPrecedingFunction.h"
+#include "table/runtime/operators/overaggregate/RowTimeRangeUnboundedPrecedingFunction.h"
+#include "table/runtime/operators/overaggregate/RowTimeRowsBoundedPrecedingFunction.h"
+#include "table/runtime/operators/overaggregate/RowTimeRangeBoundedPrecedingFunction.h"
 #include "table/runtime/operators/window/processor/AbstractWindowAggProcessor.h"
 #include "table/runtime/operators/window/SlicingWindowOperator.h"
 #include "table/runtime/operators/window/processor/WindowRankProcessor.h"
@@ -403,6 +408,35 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
                 "existing savepoint adaptor");
             op->setDescription(opConfig.getDescription());
             LOG("Operator KeyedProcessOperator (over-range-bounded) address  " +
+                std::to_string(reinterpret_cast<long>(op)));
+            return static_cast<OneInputStreamOperator*>(op);
+        } else if (
+            opConfig.getDescription().contains("processFunction") &&
+            (opConfig.getDescription()["processFunction"] == "RowTimeRowsUnboundedPrecedingFunction" ||
+             opConfig.getDescription()["processFunction"] == "RowTimeRangeUnboundedPrecedingFunction" ||
+             opConfig.getDescription()["processFunction"] == "RowTimeRowsBoundedPrecedingFunction" ||
+             opConfig.getDescription()["processFunction"] == "RowTimeRangeBoundedPrecedingFunction")) {
+            // OmniStream native OverAggregate v1 RowTime variants (unit-test
+            // path): event-time ROWS/RANGE x BOUNDED/UNBOUNDED PRECEDING. The
+            // four markers share one dispatch branch; each constructor fails
+            // fast on a mismatching marker.
+            KeyedProcessFunction<RowData*, RowData*, RowData*>* func = nullptr;
+            const std::string marker = opConfig.getDescription()["processFunction"].get<std::string>();
+            if (marker == "RowTimeRowsUnboundedPrecedingFunction") {
+                func = new RowTimeRowsUnboundedPrecedingFunction(0l, opConfig.getDescription());
+            } else if (marker == "RowTimeRangeUnboundedPrecedingFunction") {
+                func = new RowTimeRangeUnboundedPrecedingFunction(0l, opConfig.getDescription());
+            } else if (marker == "RowTimeRowsBoundedPrecedingFunction") {
+                func = new RowTimeRowsBoundedPrecedingFunction(0l, opConfig.getDescription());
+            } else {
+                func = new RowTimeRangeBoundedPrecedingFunction(0l, opConfig.getDescription());
+            }
+            auto* op = new KeyedProcessOperator(func, chainOutput, opConfig.getDescription());
+            op->setup();
+            op->setFlinkSavepointUnsupported(
+                "OverAggregate (RowTime) native state is not convertible by any existing savepoint adaptor");
+            op->setDescription(opConfig.getDescription());
+            LOG("Operator KeyedProcessOperator (over-rowtime, " + marker + ") address  " +
                 std::to_string(reinterpret_cast<long>(op)));
             return static_cast<OneInputStreamOperator*>(op);
         } else if (RankProcessFunction* rankFunc = CreateRankFunction(opConfig.getDescription())) {
@@ -915,7 +949,39 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
             "OverAggregate (ProcTimeRowsBoundedPreceding) native state is not convertible by any "
             "existing savepoint adaptor");
         op->setDescription(opDescriptionJSON);
-        LOG("Operator KeyedProcessOperator address  " + std::to_string(reinterpret_cast<long>(op)));
+        LOG("Operator KeyedProcessOperator address  " << std::to_string(reinterpret_cast<long>(op)));
+        return static_cast<OneInputStreamOperator*>(op);
+    } else if (
+        opDescriptionJSON.contains("processFunction") &&
+        (opDescriptionJSON["processFunction"] == "RowTimeRowsUnboundedPrecedingFunction" ||
+         opDescriptionJSON["processFunction"] == "RowTimeRangeUnboundedPrecedingFunction" ||
+         opDescriptionJSON["processFunction"] == "RowTimeRowsBoundedPrecedingFunction" ||
+         opDescriptionJSON["processFunction"] == "RowTimeRangeBoundedPrecedingFunction")) {
+        // OmniStream native OverAggregate v1 RowTime variants: event-time
+        // ROWS/RANGE x BOUNDED/UNBOUNDED PRECEDING, driven by event-time
+        // timers (watermark). The description is emitted by the OmniAdaptor
+        // StreamExecOverAggregate patch only for whitelisted plans
+        // (TIMESTAMP(3) order key, SUM/COUNT/MAX/MIN); everything else stays
+        // on the Java path.
+        LOG("RowTime over description: " << opConfig.getDescription());
+        KeyedProcessFunction<RowData*, RowData*, RowData*>* func = nullptr;
+        const std::string marker = opDescriptionJSON["processFunction"].get<std::string>();
+        if (marker == "RowTimeRowsUnboundedPrecedingFunction") {
+            func = new RowTimeRowsUnboundedPrecedingFunction(0l, opDescriptionJSON);
+        } else if (marker == "RowTimeRangeUnboundedPrecedingFunction") {
+            func = new RowTimeRangeUnboundedPrecedingFunction(0l, opDescriptionJSON);
+        } else if (marker == "RowTimeRowsBoundedPrecedingFunction") {
+            func = new RowTimeRowsBoundedPrecedingFunction(0l, opDescriptionJSON);
+        } else {
+            func = new RowTimeRangeBoundedPrecedingFunction(0l, opDescriptionJSON);
+        }
+        auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
+        op->setup(std::move(task));
+        // SP-INTEROP: no savepoint adaptor converts the over-aggregate state yet.
+        op->setFlinkSavepointUnsupported(
+            "OverAggregate (" + marker + ") native state is not convertible by any existing savepoint adaptor");
+        op->setDescription(opDescriptionJSON);
+        LOG("Operator KeyedProcessOperator address  " << std::to_string(reinterpret_cast<long>(op)));
         return static_cast<OneInputStreamOperator*>(op);
     } else if (
         opDescriptionJSON.contains("processFunction") &&

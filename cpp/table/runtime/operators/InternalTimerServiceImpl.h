@@ -79,6 +79,12 @@ private:
     bool hasRestoredTimersSnapshot = false;
     int32_t localKeyGroupRangeStartIndex{};
     int64_t currentWatermarkValue = INT64_MIN;
+    // The most recently fired timer, kept alive because its row-key snapshot
+    // is the restored currentKey (keyContext->setCurrentKey(timer->getKey()))
+    // and stays referenced until the next setCurrentKey replaces it. Holding
+    // the shared_ptr defers the timer's destructor - and with it the key
+    // release - to exactly that replacement (or the service teardown).
+    std::shared_ptr<TimerHeapInternalTimer<K, N>> lastFiredTimer;
 
     Triggerable<K, N>* triggerTarget = nullptr;
     TypeSerializer* keySerializer = nullptr;
@@ -141,6 +147,11 @@ void InternalTimerServiceImpl<K, N>::advanceWatermark(int64_t time)
         eventTimeTimersQueue->poll();
         keyContext->setCurrentKey(timer->getKey());
         triggerTarget->onEventTime(timer.get());
+        // Keep the fired timer alive: its key snapshot is the restored
+        // currentKey until the next fire's setCurrentKey replaces it (which
+        // happens before the next reassignment below), so the key is freed
+        // by the timer's destructor exactly when nothing references it.
+        lastFiredTimer = timer;
         timer = eventTimeTimersQueue->peek();
     }
 }
@@ -196,9 +207,25 @@ void InternalTimerServiceImpl<K, N>::startTimerService(
 template <typename K, typename N>
 void InternalTimerServiceImpl<K, N>::registerProcessingTimeTimer(N nameSpace, int64_t time)
 {
+    // Row keys are snapshotted for the timer - see the comment on
+    // registerEventTimeTimer (reused/deleted key rows otherwise dangle or
+    // carry another key's content when the timer fires).
+    K key = keyContext->getCurrentKey();
+    bool ownsKey = false;
+    if constexpr (KeyTypeTraits<K>::isRowKey) {
+        if (key != nullptr) {
+            key = key->copy();
+            ownsKey = true;
+        }
+    }
+    auto timer = std::make_shared<TimerHeapInternalTimer<K, N>>(time, key, nameSpace);
+    if (ownsKey) {
+        // The snapshot is owned by the timer and freed in its destructor,
+        // i.e. when the timer is fired, cancelled or the service torn down.
+        timer->takeOwnershipOfKey();
+    }
     auto oldHead = processingTimeTimersQueue->peek();
-    bool newHead = processingTimeTimersQueue->add(
-        std::make_shared<TimerHeapInternalTimer<K, N>>(time, keyContext->getCurrentKey(), nameSpace));
+    bool newHead = processingTimeTimersQueue->add(timer);
     if (newHead) {
         int64_t nextTriggerTime = oldHead != nullptr ? oldHead->getTimestamp() : INT64_MAX;
         if (time < nextTriggerTime) {
@@ -216,6 +243,9 @@ void InternalTimerServiceImpl<K, N>::OnProcessingTime(int64_t time)
         keyContext->setCurrentKey(timer->getKey());
         processingTimeTimersQueue->poll();
         triggerTarget->onProcessingTime(timer.get());
+        // Same keep-alive as advanceWatermark: the fired timer owns the key
+        // snapshot behind the restored currentKey.
+        lastFiredTimer = timer;
         timer = processingTimeTimersQueue->peek();
     }
     if (timer != nullptr) {
@@ -233,8 +263,33 @@ void InternalTimerServiceImpl<K, N>::deleteProcessingTimeTimer(N nameSpace, int6
 template <typename K, typename N>
 void InternalTimerServiceImpl<K, N>::registerEventTimeTimer(N nameSpace, int64_t time)
 {
-    eventTimeTimersQueue->add(
-        std::make_shared<TimerHeapInternalTimer<K, N>>(time, keyContext->getCurrentKey(), nameSpace));
+    // The timer must carry a stable key: callers hand the current key over as
+    // a REUSED row that is rewritten per record (KeyedProcessOperator::
+    // setKeyContextElement reuses one key row for every element) or free it
+    // right after the call (vectorised user functions do
+    // ctx.setCurrentKey(keySelector->getKey(...)) and then delete the key).
+    // Storing the bare pointer would dangle or pick up another key's content
+    // by the time the timer fires and the key is restored for the callback
+    // (advanceWatermark: keyContext->setCurrentKey(timer->getKey())), so row
+    // keys are snapshotted here - Java serialises the key into the timer the
+    // same way. The snapshot is owned by the timer: it is freed in
+    // ~TimerHeapInternalTimer when the timer is fired, cancelled or the
+    // service torn down; while a fired timer's key is the restored
+    // currentKey, lastFiredTimer keeps the timer alive until the next
+    // setCurrentKey replaces the key, so the pointer never dangles.
+    K key = keyContext->getCurrentKey();
+    bool ownsKey = false;
+    if constexpr (KeyTypeTraits<K>::isRowKey) {
+        if (key != nullptr) {
+            key = key->copy();
+            ownsKey = true;
+        }
+    }
+    auto timer = std::make_shared<TimerHeapInternalTimer<K, N>>(time, key, nameSpace);
+    if (ownsKey) {
+        timer->takeOwnershipOfKey();
+    }
+    eventTimeTimersQueue->add(timer);
 }
 
 template <typename K, typename N>
@@ -288,11 +343,21 @@ void InternalTimerServiceImpl<K, N>::restoreTimersForKeyGroup(
     restoredTimersSnapshot = timersSnapshot;
     hasRestoredTimersSnapshot = true;
 
+    // Restored timer keys are freshly deserialised rows owned solely by the
+    // timer (InternalTimersSnapshotReaderWriters hands the row to the timer
+    // and keeps no extra reference), so the timers own them too: the keys are
+    // freed with the timers when the service is torn down instead of leaked.
     for (const auto& timer : timersSnapshot.getEventTimeTimers()) {
+        if constexpr (KeyTypeTraits<K>::isRowKey) {
+            timer->takeOwnershipOfKey();
+        }
         eventTimeTimersQueue->add(timer);
     }
 
     for (const auto& timer : timersSnapshot.getProcessingTimeTimers()) {
+        if constexpr (KeyTypeTraits<K>::isRowKey) {
+            timer->takeOwnershipOfKey();
+        }
         processingTimeTimersQueue->add(timer);
     }
 }

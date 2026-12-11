@@ -106,6 +106,16 @@ public:
                 reinterpret_cast<Object*>(nameSpace)->putRefCount();
             }
         }
+        // A row key snapshotted by InternalTimerServiceImpl belongs to the
+        // timer: the caller frees or rewrites its row right after
+        // registration, so the timer is the only owner of the copy and frees
+        // it here. Timers that merely BORROW a key (the delete*Timer probe
+        // timers, hand-built test timers) keep ownsKey false and do not.
+        if constexpr (KeyTypeTraits<K>::isRowKey) {
+            if (ownsKey && key != nullptr) {
+                delete key;
+            }
+        }
     }
 
     K getKey() const override
@@ -159,6 +169,15 @@ public:
         }
     }
 
+    // Marks the stored row key as a snapshot copy owned by this timer (see
+    // InternalTimerServiceImpl::registerEventTimeTimer). Only meaningful
+    // when K is a raw row key: the copy is freed in the destructor, at the
+    // moment the last shared_ptr to the timer is released.
+    void takeOwnershipOfKey()
+    {
+        ownsKey = true;
+    }
+
     inline void setNamespace(N nameSpace_)
     {
         if constexpr (std::is_same_v<N, Object*>) {
@@ -192,4 +211,5 @@ private:
     K key{};
     N nameSpace{};
     int64_t timestamp = 0L;
+    bool ownsKey = false;
 };
