@@ -269,6 +269,8 @@ public:
                 return reinterpret_cast<omniruntime::vec::Vector<omniruntime::type::Decimal128>*>(vector)
                     ->CopyPositions(positions, offset, length);
             }
+            case omniruntime::type::OMNI_MAP:
+                return omniruntime::vec::VectorHelper::CopyPositionsVector(vector, positions, offset, length);
             case omniruntime::type::OMNI_CONTAINER:
                 return reinterpret_cast<omniruntime::vec::ContainerVector*>(vector)->CopyPositions(
                     positions, offset, length);
