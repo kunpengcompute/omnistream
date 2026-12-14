@@ -101,14 +101,9 @@ public:
         std::string line;
         size_t lineCount = 0;
 
-        while (lineCount < batchSize_ && !inputStream_.eof()) {
-            std::getline(inputStream_, line);
+        while (lineCount < batchSize_ && readLine(line)) {
             if (line.empty()) { // skip empty lines
                 continue;
-            }
-            if (inputStream_.fail()) {
-                //                std::cerr << "Failed to read line" << std::endl;
-                break;
             }
             CsvRow csvRow(line, csvSchema_);
             rows.push_back(csvRow);
@@ -135,8 +130,7 @@ public:
             return nullptr;
         }
 
-        std::getline(inputStream_, line);
-        if (inputStream_.fail()) {
+        if (!readLine(line)) {
             std::cerr << "Failed to read line" << std::endl;
             return nullptr;
         }
@@ -148,6 +142,18 @@ public:
     CsvSchema csvSchema_;
 
 private:
+    bool readLine(std::string& line)
+    {
+        if (!std::getline(inputStream_, line)) {
+            return false;
+        }
+        // getline consumes LF. Remove the preceding CR only when the delimiter was read.
+        if (!inputStream_.eof() && !line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        return true;
+    }
+
     size_t batchSize_;
 
     // Member variables matching Java implementation

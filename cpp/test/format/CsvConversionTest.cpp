@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
 
+#include "runtime/state/UUID.h"
 #include "streaming/runtime/streamrecord/StreamRecord.h"
 #include "table/data/binary/BinaryRowData.h"
 #include "table/runtime/operators/source/InputSplit.h"
@@ -321,6 +324,46 @@ TEST(CsvConversionTest, CsvFileVectorBatchConversion)
         EXPECT_EQ(batch->GetValueAt<int64_t>(2, i), expectedCol31Values[i]);
         EXPECT_EQ(str2, expectedCol4Values[i]);
     }
+}
+
+class CsvLineEndingTest : public ::testing::Test {
+protected:
+    std::filesystem::path path = std::filesystem::temp_directory_path() / (UUID::randomUUID().ToString() + ".csv");
+
+    void TearDown() override
+    {
+        std::filesystem::remove(path);
+    }
+};
+
+TEST_F(CsvLineEndingTest, ReadsCrLfAndLfAndPreservesFieldContents)
+{
+    const std::string contents = "a$\r\na$\n\"embedded\rCR\"\r\n\"trailing\r\"\r\n\"a\"\"b\"\r\n last ";
+    const std::vector<std::string> expected = {"a$", "a$", "embedded\rCR", "trailing\r", "a\"b", " last "};
+    {
+        std::ofstream file(path, std::ios::binary);
+        ASSERT_TRUE(file << contents);
+    }
+    omnistream::InputSplit split(path.string(), 0, static_cast<int>(contents.size()));
+    omnistream::csv::CsvSchema schema({OMNI_VARCHAR_TYPE});
+    omnistream::csv::CsvInputFormat<omnistream::VectorBatch> format(schema, expected.size());
+    format.open(&split);
+    for (const auto& field : expected) {
+        std::unique_ptr<omnistream::csv::CsvRow> row(format.nextCsvRecord());
+        ASSERT_NE(row, nullptr);
+        EXPECT_EQ(row->getNodes().at(0)->getValue(), field);
+    }
+    EXPECT_EQ(format.nextCsvRecord(), nullptr);
+    format.close();
+
+    format.open(&split);
+    std::unique_ptr<omnistream::VectorBatch> batch(format.nextRecord());
+    ASSERT_NE(batch, nullptr);
+    ASSERT_EQ(batch->GetRowCount(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_EQ(omniruntime::vec::VectorHelper::GetStringValueFromVector(batch->Get(0), i), expected[i]);
+    }
+    EXPECT_EQ(format.nextRecord(), nullptr);
 }
 
 TEST(CsvConversionTest, CsvFileVectorBatchConversionWithMapping)
