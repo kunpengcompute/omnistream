@@ -70,6 +70,25 @@ TEST(CsvConversionTest, BinaryFieldsDecodeBase64WithJacksonPaddingAndNullSemanti
     EXPECT_THROW(CsvConverter::convert(invalid.front()), std::invalid_argument);
 }
 
+TEST(CsvConversionTest, BinaryNullTextDecodesAsBase64WithoutNullLiteral)
+{
+    using namespace omnistream::csv;
+    constexpr auto binary = omniruntime::type::OMNI_VARBINARY;
+    CsvSchema schema({binary});
+    std::vector<CsvRow> rows{CsvRow("null", schema)};
+    const std::string_view expected("\x9e\xe9\x65", 3);
+
+    std::unique_ptr<BinaryRowData> row(CsvConverter::convert(rows.front()));
+    ASSERT_FALSE(row->isNullAt(0));
+    EXPECT_EQ(row->getStringView(0), expected);
+
+    std::unique_ptr<omnistream::VectorBatch> batch(CsvConverter::convert(rows));
+    auto* column = batch->Get(0);
+    ASSERT_EQ(column->GetTypeId(), binary);
+    ASSERT_FALSE(column->IsNull(0));
+    EXPECT_EQ(omniruntime::vec::VectorHelper::GetStringValueFromVector(column, 0), expected);
+}
+
 TEST(CsvConversionTest, CsvBigIntRequiresCompleteInteger)
 {
     struct TestCase {
