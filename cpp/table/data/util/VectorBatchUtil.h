@@ -172,6 +172,9 @@ public:
         }
         DataTypeId dataTypeId = vector->GetTypeId();
         switch (dataTypeId) {
+            case omniruntime::type::OMNI_INTERVAL_MONTHS:
+            case omniruntime::type::OMNI_INTERVAL_DAY_TIME:
+                return omniruntime::vec::VectorHelper::CopyPositionsVector(vector, positions, offset, length);
             case omniruntime::type::OMNI_INT:
             case omniruntime::type::OMNI_DATE32: {
                 return reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(vector)->CopyPositions(
@@ -227,22 +230,19 @@ public:
                 return reinterpret_cast<omniruntime::vec::Vector<bool>*>(vector)->CopyPositions(
                     positions, offset, length);
             }
+            case omniruntime::type::OMNI_VARBINARY:
             case omniruntime::type::OMNI_VARCHAR:
             case omniruntime::type::OMNI_CHAR: {
-                if (UNLIKELY((positions == nullptr) || (length < 0))) {
-                    std::string message("positions is null or the input length is incorrect: %d.", length);
-                    throw omniruntime::vec::OmniException("OPERATOR_RUNTIME_ERROR", message);
+                if (UNLIKELY(length < 0 || (length > 0 && positions == nullptr))) {
+                    throw omniruntime::vec::OmniException("OPERATOR_RUNTIME_ERROR", "invalid positions or length");
                 }
-                auto src = reinterpret_cast<
-                    omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(vector);
-                auto startPositions = positions + offset;
 
                 constexpr size_t maxStringContainerCapacity = static_cast<size_t>(std::numeric_limits<int>::max());
                 size_t totalBytes = 0;
                 for (int32_t i = 0; i < length; i++) {
-                    auto position = startPositions[i];
+                    auto position = positions[offset + i];
                     if (!vector->IsNull(position)) {
-                        auto valueSize = src->GetValue(position).size();
+                        auto valueSize = omniruntime::vec::VectorHelper::GetStringValueFromVector(vector, position).size();
                         if (UNLIKELY(valueSize > maxStringContainerCapacity - totalBytes)) {
                             throw omniruntime::vec::OmniException(
                                 "OPERATOR_RUNTIME_ERROR", "string container capacity exceeds the supported limit");
@@ -252,15 +252,13 @@ public:
                 }
 
                 auto dest = new omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>(
-                    length, static_cast<int>(totalBytes));
+                    length, static_cast<int>(totalBytes), dataTypeId);
                 for (int32_t i = 0; i < length; i++) {
-                    auto position = startPositions[i];
+                    auto position = positions[offset + i];
                     if (vector->IsNull(position)) {
                         dest->SetNull(i);
-
                     } else {
-                        auto value = src->GetValue(position);
-                        dest->SetValue(i, value);
+                        dest->SetValue(i, omniruntime::vec::VectorHelper::GetStringValueFromVector(vector, position));
                     }
                 }
                 return dest;

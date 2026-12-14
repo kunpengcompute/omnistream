@@ -99,6 +99,9 @@ public:
         return nullValue_;
     }
 
+    void setIgnoreParseErrors(bool ignore) { ignoreParseErrors_ = ignore; }
+    bool ignoresParseErrors() const { return ignoreParseErrors_; }
+
     bool hasNullValue() const
     {
         return hasNullValue_;
@@ -162,6 +165,7 @@ private:
     bool allowComments_;
     std::string arrayElementSeparator_;
     bool hasNullValue_;
+    bool ignoreParseErrors_ = false;
     std::string nullValue_;
 
     int arity_;

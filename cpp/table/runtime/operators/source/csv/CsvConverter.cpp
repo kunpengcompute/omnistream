@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <stdexcept>
 #include <string_view>
@@ -49,13 +50,52 @@ CsvNode* getProjectedNodeOrNull(const CsvRow& csvRow, int csvFieldIndex)
     return nodes[csvFieldIndex].get();
 }
 
-bool isCsvNullValue(const std::string& value, const CsvSchema& schema)
+bool isCsvNullValue(const std::string& value, const CsvSchema& schema, DataTypeId type)
 {
     if (schema.hasNullValue()) {
         return value == schema.getNullValue();
     }
 
-    return isDefaultNullLiteral(value);
+    return type != OMNI_VARBINARY && isDefaultNullLiteral(value);
+}
+
+// Jackson's default Base64 variant requires complete padded quartets and permits
+// whitespace between quartets. Decode into bytes without applying CHAR padding.
+bool decodeCsvBinary(std::string_view text, std::string& bytes, const CsvSchema& schema)
+{
+    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t pos = 0;
+    while (pos < text.size()) {
+        if (static_cast<unsigned char>(text[pos]) <= ' ') {
+            ++pos;
+            continue;
+        }
+        if (text.size() - pos < 4) {
+            break;
+        }
+        auto a = alphabet.find(text[pos]);
+        auto b = alphabet.find(text[pos + 1]);
+        auto c = alphabet.find(text[pos + 2]);
+        auto d = alphabet.find(text[pos + 3]);
+        bool padC = text[pos + 2] == '=';
+        bool padD = text[pos + 3] == '=';
+        if (a == alphabet.npos || b == alphabet.npos || (padC && !padD)
+                || (!padC && c == alphabet.npos) || (!padD && d == alphabet.npos)) {
+            break;
+        }
+        bytes.push_back(static_cast<char>((a << 2) | (b >> 4)));
+        if (!padC) {
+            bytes.push_back(static_cast<char>((b << 4) | (c >> 2)));
+        }
+        if (!padD) {
+            bytes.push_back(static_cast<char>((c << 6) | d));
+        }
+        pos += 4;
+    }
+    if (pos == text.size() || schema.ignoresParseErrors()) {
+        return pos == text.size();
+    }
+    throw std::invalid_argument("Invalid Base64 in CSV binary field");
 }
 
 // Aligns with Flink DecimalData.fromBigDecimal: significant digits of the unscaled
@@ -153,13 +193,13 @@ std::int64_t parseCsvBigInt(std::string_view value)
 BinaryRowData* CsvConverter::convert(const CsvRow& csvRow)
 {
     // Original implementation uses `GenericRowData`
-    BinaryRowData* rowData = BinaryRowData::createBinaryRowDataWithMem(csvRow.getNodes().size());
+    std::unique_ptr<BinaryRowData> rowData(BinaryRowData::createBinaryRowDataWithMem(csvRow.getNodes().size()));
     const CsvSchema schema = csvRow.getSchema();
     for (size_t i = 0; i < csvRow.getNodes().size(); i++) {
         CsvNode* node = csvRow.getNodes()[i].get();
         omniruntime::type::DataTypeId type = node->getType();
         std::string value = node->getValue();
-        if (isCsvNullValue(value, schema)) {
+        if (isCsvNullValue(value, schema, type)) {
             LOG("CsvConverter: Detected null value for column " << i << ", setting it as null in BinaryRowData.");
             rowData->setNullAt(i);
             continue;
@@ -280,6 +320,13 @@ BinaryRowData* CsvConverter::convert(const CsvRow& csvRow)
             } catch (...) {
                 rowData->setNullAt(i);
             }
+        } else if (type == OMNI_VARBINARY) {
+            std::string bytes;
+            if (decodeCsvBinary(value, bytes, schema)) {
+                rowData->setStringView(i, bytes);
+            } else {
+                rowData->setNullAt(i);
+            }
         } else if (type == omniruntime::type::DataTypeId::OMNI_VARCHAR) {
             LOG("CsvConverter: Converting value '" << value << "' to string for column " << i);
             std::string_view sv = value;
@@ -305,7 +352,7 @@ BinaryRowData* CsvConverter::convert(const CsvRow& csvRow)
             throw std::runtime_error("Unsupported type: " + type);
         }
     }
-    return rowData;
+    return rowData.release();
 }
 
 /**
@@ -333,7 +380,8 @@ inline void SetNullAt(
     omnistream::VectorBatch* vectorBatch, size_t colIndex, size_t rowIndex, omniruntime::type::DataTypeId type)
 {
     auto* vec = vectorBatch->Get(colIndex);
-    if (type == omniruntime::type::DataTypeId::OMNI_VARCHAR || type == omniruntime::type::DataTypeId::OMNI_CHAR) {
+    if (type == omniruntime::type::DataTypeId::OMNI_VARCHAR || type == omniruntime::type::DataTypeId::OMNI_CHAR
+        || type == OMNI_VARBINARY) {
         reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(vec)
             ->SetNull(rowIndex);
     } else {
@@ -357,7 +405,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
     for (size_t i = 0; i < oneMap.size(); i++) {
         newVecBatchTypes.push_back(targetTypes[oneMap[i]]);
     }
-    auto vectorBatch = omnistream::VectorBatch::CreateVectorBatch(csvRows.size(), newVecBatchTypes);
+    std::unique_ptr<VectorBatch> vectorBatch(VectorBatch::CreateVectorBatch(csvRows.size(), newVecBatchTypes));
     for (size_t i = 0; i < oneMap.size(); i++) {
         if (newVecBatchTypes[i] == DataTypeId::OMNI_DECIMAL64) {
             int32_t precision = csvRows[0].getSchema().getPrecisionAtIdx(oneMap[i]);
@@ -386,7 +434,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                 LOG("CsvConverter: Missing projected CSV field " << csvFieldIndex << " for column " << colIndex
                                                                  << " in row " << rowIndex
                                                                  << ", setting it as null in VectorBatch.");
-                SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                 continue;
             }
 
@@ -396,10 +444,10 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                 throw std::runtime_error("CsvNode mismatch.");
             }
 
-            if (isCsvNullValue(nodeValue, schema)) {
+            if (isCsvNullValue(nodeValue, schema, nodeType)) {
                 LOG("CsvConverter: Detected null value for column " << colIndex << " in row " << rowIndex
                                                                     << ", setting it as null in VectorBatch.");
-                SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                 continue;
             }
 
@@ -413,11 +461,11 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                         LOG("CsvConverter: Invalid integer value '" << nodeValue << "' for column " << colIndex
                                                                     << " in row " << rowIndex
                                                                     << ", setting it as null.");
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     } catch (const std::out_of_range& e) {
                         LOG("CsvConverter: Integer value '" << nodeValue << "' out of range for column " << colIndex
                                                             << " in row " << rowIndex << ", setting it as null.");
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     }
                     break;
                 }
@@ -447,7 +495,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                         LOG("CsvConverter: Invalid boolean value '" << nodeValue << "' for column " << colIndex
                                                                     << " in row " << rowIndex
                                                                     << ", setting it as null.");
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     }
                     break;
                 }
@@ -456,10 +504,10 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                         vectorBatch->SetValueAt(colIndex, rowIndex, parseCsvBigInt(nodeValue));
                     } catch (const std::invalid_argument& e) {
                         // Not a valid number
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     } catch (const std::out_of_range& e) {
                         // Number is out of range for long
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     }
                     break;
                 }
@@ -495,7 +543,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                         vectorBatch->SetValueAt(
                             colIndex, rowIndex, TimestampData::fromString(nodeValue).getMillisecond());
                     } catch (...) {
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     }
                     break;
                 }
@@ -504,7 +552,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                         vectorBatch->SetValueAt(
                             colIndex, rowIndex, TimestampData::fromLocalTimeString(nodeValue).getMillisecond());
                     } catch (...) {
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     }
                     break;
                 }
@@ -516,7 +564,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                         LOG("CsvConverter: Invalid double value '" << nodeValue << "' for column " << colIndex
                                                                    << " in row " << rowIndex
                                                                    << ", setting it as null.");
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     }
                     break;
                 }
@@ -527,7 +575,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                     } else {
                         LOG("CsvConverter: Invalid float value '" << nodeValue << "' for column " << colIndex
                                                                   << " in row " << rowIndex << ", setting it as null.");
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
                     }
                     break;
                 }
@@ -544,7 +592,18 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                         vectorBatch->SetValueAt(
                             colIndex, rowIndex, TimestampData::fromTimeString(nodeValue).getMillisecond());
                     } catch (...) {
-                        SetNullAt(vectorBatch, colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, newVecBatchTypes[colIndex]);
+                    }
+                    break;
+                }
+                case OMNI_VARBINARY: {
+                    std::string bytes;
+                    if (decodeCsvBinary(nodeValue, bytes, schema)) {
+                        auto* vec = static_cast<omniruntime::vec::Vector<
+                            omniruntime::vec::LargeStringContainer<std::string_view>>*>(vectorBatch->Get(colIndex));
+                        vec->SetValue(rowIndex, bytes);
+                    } else {
+                        SetNullAt(vectorBatch.get(), colIndex, rowIndex, nodeType);
                     }
                     break;
                 }
@@ -561,7 +620,7 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
             }
         }
     }
-    return vectorBatch;
+    return vectorBatch.release();
 }
 
 } // namespace csv

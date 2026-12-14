@@ -11,6 +11,8 @@
 
 #include "VectorBatch.h"
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -23,6 +25,23 @@
 #include "OmniOperatorJIT/core/src/vector/map_vector.h"
 
 namespace {
+
+// Flink SQL renders intervals as signed year-month or day hour:minute:second.millisecond.
+std::string FormatInterval(int64_t value, bool yearMonth)
+{
+    uint64_t magnitude = value < 0 ? uint64_t{0} - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+    std::ostringstream out;
+    out << (value < 0 ? '-' : '+') << std::setfill('0');
+    if (yearMonth) {
+        out << magnitude / 12 << '-' << std::setw(2) << magnitude % 12;
+    } else {
+        uint64_t seconds = magnitude / 1000;
+        out << seconds / 86400 << ' ' << std::setw(2) << seconds / 3600 % 24 << ':'
+            << std::setw(2) << seconds / 60 % 60 << ':' << std::setw(2) << seconds % 60 << '.'
+            << std::setw(3) << magnitude % 1000;
+    }
+    return out.str();
+}
 
 std::string FormatDoubleLikeJava(double value)
 {
@@ -443,6 +462,18 @@ void VectorBatch::WriteToFileInternal(
 {
     int dataId = vectors[vectorID]->GetTypeId();
     switch (dataId) {
+        case omniruntime::type::OMNI_INTERVAL_MONTHS: {
+            int32_t months;
+            omniruntime::vec::VectorHelper::GetValueFromVector(vectors[vectorID], rowID, months);
+            file << FormatInterval(months, true);
+            break;
+        }
+        case omniruntime::type::OMNI_INTERVAL_DAY_TIME: {
+            int64_t millis;
+            omniruntime::vec::VectorHelper::GetValueFromVector(vectors[vectorID], rowID, millis);
+            file << FormatInterval(millis, false);
+            break;
+        }
         case omniruntime::type::DataTypeId::OMNI_TIME_WITHOUT_TIME_ZONE:
         case omniruntime::type::DataTypeId::OMNI_TIMESTAMP:
         case omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
@@ -772,6 +803,9 @@ omnistream::VectorBatch* VectorBatch::CreateVectorBatch(int rowCount, const std:
                 vectorBatch->Append(vec);
                 break;
             }
+            case omniruntime::type::OMNI_VARBINARY:
+                vectorBatch->Append(omniruntime::vec::VectorHelper::CreateFlatVector(dataTypes[i], rowCount));
+                break;
             case (omniruntime::type::DataTypeId::OMNI_CHAR):
             case (omniruntime::type::DataTypeId::OMNI_VARCHAR): {
                 auto vec =

@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
 
+#include "runtime/state/UUID.h"
 #include "streaming/runtime/streamrecord/StreamRecord.h"
 #include "table/data/binary/BinaryRowData.h"
 #include "table/runtime/operators/source/InputSplit.h"
@@ -27,6 +30,63 @@ TEST(CsvConversionTest, CsvRowBigIntConversion)
     EXPECT_EQ(*rowData->getLong(0), 1);
     EXPECT_EQ(*rowData->getLong(1), 2);
     EXPECT_EQ(*rowData->getLong(2), 3);
+}
+
+TEST(CsvConversionTest, BinaryFieldsDecodeBase64WithJacksonPaddingAndNullSemantics)
+{
+    using namespace omnistream::csv;
+    constexpr auto binary = omniruntime::type::OMNI_VARBINARY;
+    CsvSchema schema({binary});
+    schema.setNullValue("NULL");
+    schema.setIgnoreParseErrors(true);
+    const std::vector<std::pair<std::string, std::optional<std::string>>> cases = {
+        {"AAEC /w==", std::string("\0\1\2\xff", 4)}, {"", std::string{}},
+        {"NULL", std::nullopt}, {"AA?=", std::nullopt}, {"QQ", std::nullopt},
+        {"Q Q=", std::nullopt}, {"=Q==", std::nullopt}, {"QQ=A", std::nullopt},
+        {"QQ==", std::string("A")}
+    };
+    std::vector<CsvRow> rows;
+    for (const auto& [text, expected] : cases) {
+        rows.emplace_back(text, schema);
+        std::unique_ptr<BinaryRowData> row(CsvConverter::convert(rows.back()));
+        ASSERT_EQ(row->isNullAt(0), !expected.has_value());
+        if (expected) {
+            EXPECT_EQ(row->getStringView(0), *expected);
+        }
+    }
+    std::unique_ptr<omnistream::VectorBatch> batch(CsvConverter::convert(rows));
+    ASSERT_EQ(batch->Get(0)->GetTypeId(), binary);
+    auto* vec = static_cast<omniruntime::vec::Vector<
+        omniruntime::vec::LargeStringContainer<std::string_view>>*>(batch->Get(0));
+    for (size_t i = 0; i < cases.size(); ++i) {
+        ASSERT_EQ(vec->IsNull(i), !cases[i].second.has_value());
+        if (cases[i].second) {
+            EXPECT_EQ(vec->GetValue(i), *cases[i].second);
+        }
+    }
+    schema.setIgnoreParseErrors(false);
+    std::vector<CsvRow> invalid{CsvRow("QQ", schema)};
+    EXPECT_THROW(CsvConverter::convert(invalid), std::invalid_argument);
+    EXPECT_THROW(CsvConverter::convert(invalid.front()), std::invalid_argument);
+}
+
+TEST(CsvConversionTest, BinaryNullTextDecodesAsBase64WithoutNullLiteral)
+{
+    using namespace omnistream::csv;
+    constexpr auto binary = omniruntime::type::OMNI_VARBINARY;
+    CsvSchema schema({binary});
+    std::vector<CsvRow> rows{CsvRow("null", schema)};
+    const std::string_view expected("\x9e\xe9\x65", 3);
+
+    std::unique_ptr<BinaryRowData> row(CsvConverter::convert(rows.front()));
+    ASSERT_FALSE(row->isNullAt(0));
+    EXPECT_EQ(row->getStringView(0), expected);
+
+    std::unique_ptr<omnistream::VectorBatch> batch(CsvConverter::convert(rows));
+    auto* column = batch->Get(0);
+    ASSERT_EQ(column->GetTypeId(), binary);
+    ASSERT_FALSE(column->IsNull(0));
+    EXPECT_EQ(omniruntime::vec::VectorHelper::GetStringValueFromVector(column, 0), expected);
 }
 
 TEST(CsvConversionTest, CsvBigIntRequiresCompleteInteger)
@@ -321,6 +381,46 @@ TEST(CsvConversionTest, CsvFileVectorBatchConversion)
         EXPECT_EQ(batch->GetValueAt<int64_t>(2, i), expectedCol31Values[i]);
         EXPECT_EQ(str2, expectedCol4Values[i]);
     }
+}
+
+class CsvLineEndingTest : public ::testing::Test {
+protected:
+    std::filesystem::path path = std::filesystem::temp_directory_path() / (UUID::randomUUID().ToString() + ".csv");
+
+    void TearDown() override
+    {
+        std::filesystem::remove(path);
+    }
+};
+
+TEST_F(CsvLineEndingTest, ReadsCrLfAndLfAndPreservesFieldContents)
+{
+    const std::string contents = "a$\r\na$\n\"embedded\rCR\"\r\n\"trailing\r\"\r\n\"a\"\"b\"\r\n last ";
+    const std::vector<std::string> expected = {"a$", "a$", "embedded\rCR", "trailing\r", "a\"b", " last "};
+    {
+        std::ofstream file(path, std::ios::binary);
+        ASSERT_TRUE(file << contents);
+    }
+    omnistream::InputSplit split(path.string(), 0, static_cast<int>(contents.size()));
+    omnistream::csv::CsvSchema schema({OMNI_VARCHAR_TYPE});
+    omnistream::csv::CsvInputFormat<omnistream::VectorBatch> format(schema, expected.size());
+    format.open(&split);
+    for (const auto& field : expected) {
+        std::unique_ptr<omnistream::csv::CsvRow> row(format.nextCsvRecord());
+        ASSERT_NE(row, nullptr);
+        EXPECT_EQ(row->getNodes().at(0)->getValue(), field);
+    }
+    EXPECT_EQ(format.nextCsvRecord(), nullptr);
+    format.close();
+
+    format.open(&split);
+    std::unique_ptr<omnistream::VectorBatch> batch(format.nextRecord());
+    ASSERT_NE(batch, nullptr);
+    ASSERT_EQ(batch->GetRowCount(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_EQ(omniruntime::vec::VectorHelper::GetStringValueFromVector(batch->Get(0), i), expected[i]);
+    }
+    EXPECT_EQ(format.nextRecord(), nullptr);
 }
 
 TEST(CsvConversionTest, CsvFileVectorBatchConversionWithMapping)
