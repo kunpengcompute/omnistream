@@ -1080,7 +1080,9 @@ StreamOperator* StreamOperatorFactory::CreateSourceOp(
             std::smatch match;
             for (auto& field : opDescriptionJSON["fields"]) {
                 std::string typeStr = field["type"];
-                DataTypeId typeId = LogicalType::flinkTypeToOmniTypeId(typeStr);
+                const auto typeName = typeStr.substr(0, typeStr.find_first_of("( "));
+                const bool binary = typeName == "BINARY" || typeName == "VARBINARY" || typeName == "BYTES";
+                DataTypeId typeId = binary ? DataTypeId::OMNI_VARBINARY : LogicalType::flinkTypeToOmniTypeId(typeStr);
                 fields.push_back(typeId);
                 if (std::regex_search(typeStr, match, decimalPattern)) {
                     precisions.push_back(std::stoi(match[1].str()));
@@ -1097,6 +1099,7 @@ StreamOperator* StreamOperatorFactory::CreateSourceOp(
                 }
             }
             omnistream::csv::CsvSchema schema(fields);
+            schema.setIgnoreParseErrors(opDescriptionJSON.value("ignoreParseErrors", false));
             schema.setScales(scales);
             schema.setPrecisions(precisions);
             if (opDescriptionJSON.contains("nullValue") && !opDescriptionJSON["nullValue"].is_null()) {

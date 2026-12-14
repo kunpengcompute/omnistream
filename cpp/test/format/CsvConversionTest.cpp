@@ -32,6 +32,44 @@ TEST(CsvConversionTest, CsvRowBigIntConversion)
     EXPECT_EQ(*rowData->getLong(2), 3);
 }
 
+TEST(CsvConversionTest, BinaryFieldsDecodeBase64WithJacksonPaddingAndNullSemantics)
+{
+    using namespace omnistream::csv;
+    constexpr auto binary = omniruntime::type::OMNI_VARBINARY;
+    CsvSchema schema({binary});
+    schema.setNullValue("NULL");
+    schema.setIgnoreParseErrors(true);
+    const std::vector<std::pair<std::string, std::optional<std::string>>> cases = {
+        {"AAEC /w==", std::string("\0\1\2\xff", 4)}, {"", std::string{}},
+        {"NULL", std::nullopt}, {"AA?=", std::nullopt}, {"QQ", std::nullopt},
+        {"Q Q=", std::nullopt}, {"=Q==", std::nullopt}, {"QQ=A", std::nullopt},
+        {"QQ==", std::string("A")}
+    };
+    std::vector<CsvRow> rows;
+    for (const auto& [text, expected] : cases) {
+        rows.emplace_back(text, schema);
+        std::unique_ptr<BinaryRowData> row(CsvConverter::convert(rows.back()));
+        ASSERT_EQ(row->isNullAt(0), !expected.has_value());
+        if (expected) {
+            EXPECT_EQ(row->getStringView(0), *expected);
+        }
+    }
+    std::unique_ptr<omnistream::VectorBatch> batch(CsvConverter::convert(rows));
+    ASSERT_EQ(batch->Get(0)->GetTypeId(), binary);
+    auto* vec = static_cast<omniruntime::vec::Vector<
+        omniruntime::vec::LargeStringContainer<std::string_view>>*>(batch->Get(0));
+    for (size_t i = 0; i < cases.size(); ++i) {
+        ASSERT_EQ(vec->IsNull(i), !cases[i].second.has_value());
+        if (cases[i].second) {
+            EXPECT_EQ(vec->GetValue(i), *cases[i].second);
+        }
+    }
+    schema.setIgnoreParseErrors(false);
+    std::vector<CsvRow> invalid{CsvRow("QQ", schema)};
+    EXPECT_THROW(CsvConverter::convert(invalid), std::invalid_argument);
+    EXPECT_THROW(CsvConverter::convert(invalid.front()), std::invalid_argument);
+}
+
 TEST(CsvConversionTest, CsvBigIntRequiresCompleteInteger)
 {
     struct TestCase {

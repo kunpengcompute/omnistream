@@ -172,6 +172,9 @@ public:
         }
         DataTypeId dataTypeId = vector->GetTypeId();
         switch (dataTypeId) {
+            case omniruntime::type::OMNI_INTERVAL_MONTHS:
+            case omniruntime::type::OMNI_INTERVAL_DAY_TIME:
+                return omniruntime::vec::VectorHelper::CopyPositionsVector(vector, positions, offset, length);
             case omniruntime::type::OMNI_INT:
             case omniruntime::type::OMNI_DATE32: {
                 return reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(vector)->CopyPositions(
