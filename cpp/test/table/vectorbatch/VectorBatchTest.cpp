@@ -1,9 +1,12 @@
 #include "table/data/vectorbatch/VectorBatch.h"
 #include <gtest/gtest.h>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string.h>
 #include <utility>
 #include "OmniOperatorJIT/core/test/util/test_util.h"
+#include "runtime/state/UUID.h"
 #include "table/utils/VectorBatchSerializationUtils.h"
 #include "table/utils/VectorBatchDeserializationUtils.h"
 
@@ -84,6 +87,35 @@ TEST(VectorBatchTest, TransformTimeWithTimeZoneTest)
     EXPECT_EQ(vectorBatch.TransformTimeWithTimeZone(0, 0, "+08:00"), "2021-01-01 08:00:00.000");
     EXPECT_EQ(vectorBatch.TransformTimeWithTimeZone(0, 1, "UTC"), "1969-12-31 23:59:59.999");
     EXPECT_THROW(vectorBatch.TransformTimeWithTimeZone(0, 2, "Not/AZone"), std::exception);
+}
+
+TEST(VectorBatchTest, WriteIntervalsLikeFlinkPrint)
+{
+    constexpr int rowCount = 6;
+    omnistream::VectorBatch batch(rowCount);
+    auto* months = new omniruntime::vec::Vector<int32_t>(rowCount, omniruntime::type::OMNI_INTERVAL_MONTHS);
+    auto* millis = new omniruntime::vec::Vector<int64_t>(rowCount, omniruntime::type::OMNI_INTERVAL_DAY_TIME);
+    batch.Append(months);
+    batch.Append(millis);
+    const int32_t monthValues[] = {14, 0, -5, 5, 1, 0};
+    const int64_t millisValues[] = {864000000, 0, -3723004, -1, 60120, INT64_MIN};
+    for (int i = 0; i < rowCount; ++i) {
+        months->SetValue(i, monthValues[i]);
+        millis->SetValue(i, millisValues[i]);
+    }
+    months->SetNull(5);
+
+    auto path = (std::filesystem::temp_directory_path() / (UUID::randomUUID().ToString() + ".txt")).string();
+    batch.writeToFile(path);
+    std::ifstream file(path);
+    const std::string output((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::filesystem::remove(path);
+    EXPECT_EQ(output, "+I,P14M,PT240H\n"
+                      "+I,P0D,PT0S\n"
+                      "+I,P-5M,PT-1H-2M-3.004S\n"
+                      "+I,P5M,PT-0.001S\n"
+                      "+I,P1M,PT1M0.12S\n"
+                      "+I,NULL,PT-2562047788015H-12M-55.808S\n");
 }
 
 TEST(VectorBatchTest, DISABLED_NullValueTest)

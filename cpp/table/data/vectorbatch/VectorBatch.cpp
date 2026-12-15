@@ -26,21 +26,35 @@
 
 namespace {
 
-// Flink SQL renders intervals as signed year-month or day hour:minute:second.millisecond.
+// Flink print converts SQL intervals to Period.ofMonths or Duration.ofMillis.
 std::string FormatInterval(int64_t value, bool yearMonth)
 {
-    uint64_t magnitude = value < 0 ? uint64_t{0} - static_cast<uint64_t>(value) : static_cast<uint64_t>(value);
-    std::ostringstream out;
-    out << (value < 0 ? '-' : '+') << std::setfill('0');
     if (yearMonth) {
-        out << magnitude / 12 << '-' << std::setw(2) << magnitude % 12;
-    } else {
-        uint64_t seconds = magnitude / 1000;
-        out << seconds / 86400 << ' ' << std::setw(2) << seconds / 3600 % 24 << ':'
-            << std::setw(2) << seconds / 60 % 60 << ':' << std::setw(2) << seconds % 60 << '.'
-            << std::setw(3) << magnitude % 1000;
+        return value == 0 ? "P0D" : "P" + std::to_string(value) + "M";
     }
-    return out.str();
+
+    const int64_t totalSeconds = value / 1000;
+    const int64_t hours = totalSeconds / 3600;
+    const int64_t minutes = totalSeconds / 60 % 60;
+    const int64_t seconds = totalSeconds % 60;
+    const int64_t millis = value % 1000;
+    std::string result = "PT";
+    if (hours != 0) {
+        result += std::to_string(hours) + "H";
+    }
+    if (minutes != 0) {
+        result += std::to_string(minutes) + "M";
+    }
+    if (seconds == 0 && millis == 0 && value != 0) {
+        return result;
+    }
+    result += seconds == 0 && millis < 0 ? "-0" : std::to_string(seconds);
+    if (millis != 0) {
+        // Preserve leading zeros in the fractional part and omit trailing zeros.
+        std::string fraction = std::to_string(1000 + std::abs(millis)).substr(1);
+        result += "." + fraction.substr(0, fraction.find_last_not_of('0') + 1);
+    }
+    return result + "S";
 }
 
 std::string FormatDoubleLikeJava(double value)
