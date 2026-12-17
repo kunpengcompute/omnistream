@@ -621,6 +621,10 @@ void VectorBatch::convertToJson(
     std::vector<std::string> inputFields) const
 {
     for (size_t colIndex = 0; colIndex < vectors.size(); ++colIndex) {
+        if (vectors[colIndex]->IsNull(rowIndex)) {
+            j[inputFields[colIndex]] = nullptr;
+            continue;
+        }
         int dataId = vectors[colIndex]->GetTypeId();
         switch (dataId) {
             case omniruntime::type::DataTypeId::OMNI_TIME_WITHOUT_TIME_ZONE:
