@@ -632,6 +632,15 @@ RowData* RowTimeRangeBoundedPrecedingFunction::materialiseRow(omnistream::Vector
     }
     BinaryRowData* row = BinaryRowData::createBinaryRowDataWithMem(colsCount);
     for (int32_t i = 0; i < colsCount; i++) {
+        // Preserve the input NULL bit BEFORE any setter: every setter marks
+        // its field non-null, so skipping this check would materialise SQL
+        // NULLs as default values - COUNT(col) would then count NULL rows and
+        // pass-through columns would lose their NULLs. Same shape as
+        // VectorBatch::extractRowData.
+        if (batch->Get(i)->IsNull(rowId)) {
+            row->setNullAt(i);
+            continue;
+        }
         const std::string& typeStr = inputTypes[i];
         const DataTypeId typeId = LogicalType::flinkTypeToOmniTypeId(typeStr);
         switch (typeId) {
