@@ -14,6 +14,7 @@
 #include <stdexcept>
 
 #include "CharType.h"
+#include "DecimalType.h"
 #include "LogicTypeUtils.h"
 #include "LogicalType.h"
 #include "RawType.h"
@@ -84,20 +85,9 @@ DataTypeId LogicalType::flinkTypeToOmniTypeId(const std::string& flinkType)
         }
     }
 
-    // DECIMAL TYPE
-    if (basicStrippedType.substr(0, 7) == "DECIMAL") {
-        size_t closeParen = basicStrippedType.find(')', 8);
-
-        std::string numbers = basicStrippedType.substr(8, closeParen - 8);
-
-        size_t commaPos = numbers.find(',');
-
-        int precision = std::stoi(numbers.substr(0, commaPos));
-        if (precision < 19) {
-            return OMNI_DECIMAL64;
-        } else {
-            return OMNI_DECIMAL128;
-        }
+    // The planner uses DECIMAL64(p,s)/DECIMAL128(p,s), while Flink uses DECIMAL(p,s).
+    if (LogicTypeUtils::startsWith(basicStrippedType, "DECIMAL")) {
+        return parseDecimalPrecisionScale(basicStrippedType).first < 19 ? OMNI_DECIMAL64 : OMNI_DECIMAL128;
     }
 
     // Typename has '(' format
@@ -127,11 +117,12 @@ std::pair<int32_t, int32_t> LogicalType::parseDecimalPrecisionScale(const std::s
 {
     std::string basicStrippedType = LogicTypeUtils::stripFlinkTypeExtras(flinkType);
     if (basicStrippedType.substr(0, 7) == "DECIMAL") {
-        size_t closeParen = basicStrippedType.find(')', 8);
-        if (closeParen == std::string::npos) {
+        size_t openParen = basicStrippedType.find('(');
+        size_t closeParen = basicStrippedType.find(')', openParen);
+        if (openParen == std::string::npos || closeParen == std::string::npos) {
             return {DECIMAL64_DEFAULT_PRECISION, DECIMAL64_DEFAULT_SCALE};
         }
-        std::string numbers = basicStrippedType.substr(8, closeParen - 8);
+        std::string numbers = basicStrippedType.substr(openParen + 1, closeParen - openParen - 1);
         size_t commaPos = numbers.find(',');
         if (commaPos == std::string::npos) {
             return {DECIMAL64_DEFAULT_PRECISION, DECIMAL64_DEFAULT_SCALE};
@@ -152,6 +143,11 @@ LogicalType* LogicalType::flinkTypeToOmniType(const std::string& flinkType)
     buildNameToIdMap();
     std::string basicStrippedType = LogicTypeUtils::stripFlinkTypeExtras(flinkType);
     nlohmann::json options = LogicTypeUtils::optionsFromFlinkType(basicStrippedType);
+    if (LogicTypeUtils::startsWith(basicStrippedType, "DECIMAL")) {
+        auto decimal = parseDecimalPrecisionScale(basicStrippedType);
+        options["precision"] = decimal.first;
+        options["scale"] = decimal.second;
+    }
     const bool isNullable = !LogicTypeUtils::isNotNullType(flinkType);
     // Nullability is encoded as a suffix in Flink's type string. Preserve it in
     // the options consumed by every BasicLogicalType construction branch.
@@ -182,11 +178,8 @@ LogicalType* LogicalType::flinkTypeToOmniType(const std::string& flinkType)
     }
 
     if (LogicTypeUtils::startsWith(basicStrippedType, "DECIMAL")) {
-        size_t closeParen = basicStrippedType.find(')', 8);
-        std::string numbers = basicStrippedType.substr(8, closeParen - 8);
-        size_t commaPos = numbers.find(',');
-        int precision = std::stoi(numbers.substr(0, commaPos));
-        return BasicLogicalType::getTypeBy(precision < 19 ? OMNI_DECIMAL64 : OMNI_DECIMAL128, options);
+        return BasicLogicalType::getTypeBy(
+            options["precision"].get<int>() < 19 ? OMNI_DECIMAL64 : OMNI_DECIMAL128, options);
     }
 
     typeStr = basicStrippedType.substr(0, basicStrippedType.find('('));
@@ -441,11 +434,11 @@ LogicalType* BasicLogicalType::getTypeBy(std::optional<bool> nullable, DataTypeI
             break;
         }
         case DataTypeId::OMNI_DECIMAL64: {
-            type = new BasicLogicalType(isNullable, typeId, "DECIMAL64");
+            type = new DecimalType(isNullable, options.value("precision", 18), options.value("scale", 0));
             break;
         }
         case DataTypeId::OMNI_DECIMAL128: {
-            type = new BasicLogicalType(isNullable, typeId, "DECIMAL128");
+            type = new DecimalType(isNullable, options.value("precision", 38), options.value("scale", 0));
             break;
         }
         case DataTypeId::OMNI_INTERVAL_MONTHS: {

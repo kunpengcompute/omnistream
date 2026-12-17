@@ -2,6 +2,7 @@
 #include "TemporalSortTestHarness.h"
 #include <limits>
 #include "core/api/common/eventtime/WatermarkStrategy.h"
+#include "streaming/api/operators/source/SourceOutputWithWatermarks.h"
 using namespace temporal_sort_test;
 
 TEST(RowTimeSortOperatorTest, SortLateRowsAndCheckpointRestoreBothBackends)
@@ -164,4 +165,95 @@ TEST(TemporalSortWatermarkTest, SqlZeroDelayIncludesZeroAndNegativeTimestamps)
     generator->OnEvent(nullptr, 0, &output);
     generator->OnPeriodicEmit(&output);
     EXPECT_EQ(output.value, 0);
+}
+
+namespace {
+class SourceToTemporalSort : public omnistream::OmniPushingAsyncDataInput::OmniDataOutput, public WatermarkOutput {
+public:
+    explicit SourceToTemporalSort(Harness& harness) : harness_(harness)
+    {
+    }
+    void emitRecord(StreamRecord* record) override
+    {
+        harness_.send(static_cast<omnistream::VectorBatch*>(record->getValue()));
+    }
+    void emitWatermark(Watermark* watermark) override
+    {
+        lastWatermark = watermark->getTimestamp();
+        harness_.watermark(lastWatermark);
+    }
+    void emitWatermarkStatus(WatermarkStatus*) override
+    {
+    }
+    int64_t lastWatermark = INT64_MIN;
+
+private:
+    Harness& harness_;
+};
+
+std::unique_ptr<SourceOutputWithWatermarks> sourceFor(
+    SourceToTemporalSort& output, RecordTimestampAssigner& assigner, long interval = 100)
+{
+    auto strategy = WatermarkStrategy::ForBoundedOutOfOrderness(1, 10, true);
+    return std::unique_ptr<SourceOutputWithWatermarks>(SourceOutputWithWatermarks::createWithSeparateOutputs(
+        &output, &output, &output, &assigner, strategy->CreateWatermarkGenerator(), interval));
+}
+} // namespace
+
+TEST(TemporalSortWatermarkTest, NegativeSourceBatchesDoNotMakeValidRowsLate)
+{
+    for (bool rocks : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "rocks=" << rocks);
+        Harness h(config(true), rocks);
+        SourceToTemporalSort output(h);
+        RecordTimestampAssigner assigner(1);
+        auto source = sourceFor(output, assigner);
+        source->Collect(batch({{1, -200, "first", 1}, {2, -100, "pending", 2}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(output.lastWatermark, -110);
+        EXPECT_EQ(h.values(), (std::vector<int>{1}));
+        source->Collect(batch({{3, -150, "still valid", 3}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(output.lastWatermark, -110);
+        source->Collect(batch({{4, 20000, "advance", 4}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(h.values(), (std::vector<int>{1, 3, 2}));
+    }
+}
+
+TEST(TemporalSortWatermarkTest, NegativeTrailingSliceKeepsValidLateRowsBothBackends)
+{
+    for (bool rocks : {false, true}) {
+        Harness h(config(true), rocks);
+        SourceToTemporalSort output(h);
+        RecordTimestampAssigner assigner(1);
+        auto source = sourceFor(output, assigner, 50);
+        source->Collect(batch({{1, -300, "first", 1}, {2, -200, "second", 2}, {3, -150, "pending", 3}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(output.lastWatermark, -160);
+        EXPECT_EQ(h.values(), (std::vector<int>{1, 2}));
+        source->Collect(batch({{4, -175, "still valid", 4}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(output.lastWatermark, -160);
+        source->Collect(batch({{5, 100, "advance", 5}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(h.values(), (std::vector<int>{1, 2, 4, 3}));
+    }
+}
+
+TEST(TemporalSortWatermarkTest, NonPositiveSourceBatchRetainsZeroBothBackends)
+{
+    for (bool rocks : {false, true}) {
+        Harness h(config(true), rocks);
+        SourceToTemporalSort output(h);
+        RecordTimestampAssigner assigner(1);
+        auto source = sourceFor(output, assigner);
+        source->Collect(batch({{1, -200, "negative", 1}, {2, -100, "negative", 2}, {3, 0, "zero", 3}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(output.lastWatermark, -10);
+        EXPECT_EQ(h.values(), (std::vector<int>{1, 2}));
+        source->Collect(batch({{4, 100, "advance", 4}}));
+        source->EmitPeriodicWatermark();
+        EXPECT_EQ(h.values(), (std::vector<int>{1, 2, 3}));
+    }
 }

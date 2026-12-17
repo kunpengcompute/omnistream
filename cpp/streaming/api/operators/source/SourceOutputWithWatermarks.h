@@ -137,7 +137,7 @@ private:
         const int32_t rowCount = vectorBatch->GetRowCount();
         bool splitBatch = false;
         int32_t offset = 0;
-        long maxTimestampInBatch = 0;
+        long maxTimestampInBatch = TimestampAssigner::NO_TIMESTAMP;
 
         for (int32_t i = 0; i < rowCount; i++) {
             if (timeColumn->IsNull(i)) {
