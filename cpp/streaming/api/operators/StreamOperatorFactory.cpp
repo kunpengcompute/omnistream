@@ -908,6 +908,15 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         LOG("ProcTimeUnboundedPrecedingFunction description: " << opConfig.getDescription());
         ProcTimeUnboundedPrecedingFunction* func = new ProcTimeUnboundedPrecedingFunction(0l, opDescriptionJSON);
         auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
+        // 2026-12-17 e2e hs_err: the over KeyedProcessOperator branches never
+        // wired an operator-level processing time service, so
+        // AbstractStreamOperator::initializeState handed a null service to
+        // InternalTimeServiceManager and every InternalTimerServiceImpl got a
+        // null processingTimeService (currentProcessingTime() SIGSEGVs, timers
+        // never schedule). Wire it like every other timer family in this
+        // factory (GroupWindowAgg / SlicingWindow / WindowRank branches).
+        op->setProcessingTimeService(
+            task != nullptr ? task->createProcessingTimeService() : new SystemProcessingTimeService());
         op->setup(std::move(task));
         // SP-INTEROP: no savepoint adaptor converts the over-aggregate state yet.
         op->setFlinkSavepointUnsupported(
@@ -943,6 +952,11 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         LOG("ProcTimeRowsBoundedPrecedingFunction description: " << opConfig.getDescription());
         ProcTimeRowsBoundedPrecedingFunction* func = new ProcTimeRowsBoundedPrecedingFunction(0l, opDescriptionJSON);
         auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
+        // Same wiring as the unbounded branch above: the internal timer
+        // service must hold a live ProcessingTimeService (the function's
+        // wall-clock read only covers bucketing, not timer scheduling).
+        op->setProcessingTimeService(
+            task != nullptr ? task->createProcessingTimeService() : new SystemProcessingTimeService());
         op->setup(std::move(task));
         // SP-INTEROP: no savepoint adaptor converts the over-aggregate state yet.
         op->setFlinkSavepointUnsupported(
@@ -998,6 +1012,15 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         ProcTimeRangeBoundedPrecedingFunction* func =
             new ProcTimeRangeBoundedPrecedingFunction(0l, opDescriptionJSON);
         auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
+        // Same wiring as the two branches above. This variant is
+        // timer-driven by design (processElement only buffers, onTimer
+        // drains): without a live service the first batch reaching
+        // processBatch dies in InternalTimerServiceImpl::currentProcessingTime
+        // on the null processingTimeService (12.17 e2e hs_err SIGSEGV, TM
+        // process lost) -- and even without the crash the +1ms bucket timers
+        // could never fire, so the operator would emit nothing.
+        op->setProcessingTimeService(
+            task != nullptr ? task->createProcessingTimeService() : new SystemProcessingTimeService());
         op->setup(std::move(task));
         // SP-INTEROP: no savepoint adaptor converts the over-aggregate state yet.
         op->setFlinkSavepointUnsupported(
