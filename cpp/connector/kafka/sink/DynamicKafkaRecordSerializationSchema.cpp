@@ -41,6 +41,10 @@ DynamicKafkaRecordSerializationSchema::DynamicKafkaRecordSerializationSchema(
 void DynamicKafkaRecordSerializationSchema::RowToJson(RowData* row)
 {
     for (size_t i = 0; i < inputTypes_.size(); ++i) {
+        if (row->isNullAt(i)) {
+            j[inputFields_[i]] = nullptr;
+            continue;
+        }
         if (inputTypes_[i] == "BIGINT") {
             j[inputFields_[i]] = *row->getLong(i);
         } else if (inputTypes_[i].find("TIMESTAMP") != std::string::npos) {

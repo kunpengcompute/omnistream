@@ -12,6 +12,21 @@
 
 using namespace omnistream;
 
+TEST(VectorBatchTest, JsonNullOverwritesPreviousValue)
+{
+    int32_t values[] = {2, 12345, 0};
+    omnistream::VectorBatch batch(3);
+    batch.Append(omniruntime::TestUtil::CreateVector<int32_t>(3, values));
+    batch.Get(0)->SetNull(1);
+    nlohmann::ordered_json json;
+    batch.convertToJson(json, 0, {}, {"INTEGER"}, {"level"});
+    EXPECT_EQ(json.at("level"), 2);
+    batch.convertToJson(json, 1, {}, {"INTEGER"}, {"level"});
+    EXPECT_TRUE(json.at("level").is_null());
+    batch.convertToJson(json, 2, {}, {"INTEGER"}, {"level"});
+    EXPECT_EQ(json.at("level"), 0);
+}
+
 TEST(VectorBatchTest, TakesOwnershipOfBaseVectorBatch)
 {
     constexpr int rowCount = 2;
