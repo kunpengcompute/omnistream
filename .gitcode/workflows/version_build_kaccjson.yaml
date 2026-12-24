@@ -64,7 +64,7 @@ on:
         type: string
       kacc_json_branch:
         required: false
-        default: '2026_930_poc'
+        default: 'master'
         type: string
       OmniOperator_branch:
         required: false

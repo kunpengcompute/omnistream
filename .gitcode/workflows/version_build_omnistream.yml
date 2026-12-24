@@ -43,12 +43,6 @@ on:
       OmniAdaptor_url:
         required: false
         type: string
-      OmniStateStore_branch:
-        required: false
-        type: string
-      OmniStateStore_url:
-        required: false
-        type: string
       Product_Version:
         required: true
         type: string
@@ -105,14 +99,6 @@ on:
         required: false
         default: 'https://gitcode.com/openeuler/OmniAdaptor.git'
         type: string
-      OmniStateStore_branch:
-        required: false
-        default: 'tag_BeiMing_26.2.RC1.B017'
-        type: string
-      OmniStateStore_url:
-        required: false
-        default: 'https://gitcode.com/openeuler/OmniStateStore.git'
-        type: string
       OmniStream_url:
         required: true
         type: string
@@ -150,8 +136,6 @@ jobs:
       OmniOperatorJIT_url: ${{ inputs.OmniOperator_url }}
       OmniAdaptor_branch: ${{ inputs.OmniAdaptor_branch }}
       OmniAdaptor_url: ${{ inputs.OmniAdaptor_url }}
-      OmniStateStore_url: ${{ inputs.OmniStateStore_url }}
-      OmniStateStore_branch: ${{ inputs.OmniStateStore_branch }}
     steps:
       - name: build
         run: |-
