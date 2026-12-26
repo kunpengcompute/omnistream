@@ -10,6 +10,7 @@
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
  */
 
+#include "core/include/BinaryJson.h"
 #include "VectorBatch.h"
 #include <fstream>
 #include "table/utils/VectorBatchSerializationUtils.h"
@@ -375,7 +376,7 @@ std::string VectorBatch::TransformTime(int vectorID, int rowID, int precision) c
     strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", &timeinfo);
 
     if (milliseconds == 0) {
-        return std::string(buffer) + ".000"; //timestamp格式只接收到毫秒精度，所以输出最多也是毫秒精度
+        return std::string(buffer) + ".000"; // timestamp格式只接收到毫秒精度，所以输出最多也是毫秒精度
     }
 
     std::ostringstream oss;
@@ -553,7 +554,7 @@ void VectorBatch::WriteToFileInternal(
         case omniruntime::type::DataTypeId::OMNI_INT:
             if (inputTypes[vectorID].substr(0, 4) == "DATE") {
                 file << FormatDateLikeJava(
-                    reinterpret_cast<omniruntime::vec::Vector<int32_t> *>(vectors[vectorID])->GetValue(rowID));
+                    reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(vectors[vectorID])->GetValue(rowID));
             } else {
                 file << reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(vectors[vectorID])->GetValue(rowID);
             }
@@ -663,17 +664,24 @@ void VectorBatch::convertToJson(
                 break;
             }
             case omniruntime::type::DataTypeId::OMNI_VARCHAR:
+            case omniruntime::type::DataTypeId::OMNI_VARBINARY:
             case omniruntime::type::DataTypeId::OMNI_CHAR: {
+                std::string_view bytes;
                 if (vectors[colIndex]->GetEncoding() == omniruntime::vec::OMNI_FLAT) {
                     auto casted = reinterpret_cast<
                         omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
                         vectors[colIndex]);
-                    j[inputFields[colIndex]] = casted->GetValue(rowIndex);
+                    bytes = casted->GetValue(rowIndex);
                 } else { // DICTIONARY
                     auto casted = reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::DictionaryContainer<
                         std::string_view,
                         omniruntime::vec::LargeStringContainer>>*>(vectors[colIndex]);
-                    j[inputFields[colIndex]] = casted->GetValue(rowIndex);
+                    bytes = casted->GetValue(rowIndex);
+                }
+                if (binaryjson::isBinary(inputTypes[colIndex])) {
+                    j[inputFields[colIndex]] = binaryjson::encode(bytes);
+                } else {
+                    j[inputFields[colIndex]] = bytes;
                 }
                 break;
             }
@@ -686,8 +694,8 @@ void VectorBatch::convertToJson(
             case omniruntime::type::DataTypeId::OMNI_DATE32:
             case omniruntime::type::DataTypeId::OMNI_INT: {
                 if (inputTypes[colIndex].substr(0, 4) == "DATE") {
-                    auto days = reinterpret_cast<omniruntime::vec::Vector<int32_t> *>(vectors[colIndex])->GetValue(
-                            rowIndex);
+                    auto days =
+                        reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(vectors[colIndex])->GetValue(rowIndex);
                     j[inputFields[colIndex]] = FormatDateLikeJava(days);
                 } else {
                     auto result =

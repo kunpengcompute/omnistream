@@ -10,6 +10,7 @@
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
  */
 
+#include "core/include/BinaryJson.h"
 #include "CsvConverter.h"
 #include "CsvFloatingParser.h"
 #include <cctype>
@@ -61,41 +62,11 @@ bool isCsvNullValue(const std::string& value, const CsvSchema& schema, DataTypeI
     return type != OMNI_VARBINARY && isDefaultNullLiteral(value);
 }
 
-// Jackson's default Base64 variant requires complete padded quartets and permits
-// whitespace between quartets. Decode into bytes without applying CHAR padding.
 bool decodeCsvBinary(std::string_view text, std::string& bytes, const CsvSchema& schema)
 {
-    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t pos = 0;
-    while (pos < text.size()) {
-        if (static_cast<unsigned char>(text[pos]) <= ' ') {
-            ++pos;
-            continue;
-        }
-        if (text.size() - pos < 4) {
-            break;
-        }
-        auto a = alphabet.find(text[pos]);
-        auto b = alphabet.find(text[pos + 1]);
-        auto c = alphabet.find(text[pos + 2]);
-        auto d = alphabet.find(text[pos + 3]);
-        bool padC = text[pos + 2] == '=';
-        bool padD = text[pos + 3] == '=';
-        if (a == alphabet.npos || b == alphabet.npos || (padC && !padD)
-                || (!padC && c == alphabet.npos) || (!padD && d == alphabet.npos)) {
-            break;
-        }
-        bytes.push_back(static_cast<char>((a << 2) | (b >> 4)));
-        if (!padC) {
-            bytes.push_back(static_cast<char>((b << 4) | (c >> 2)));
-        }
-        if (!padD) {
-            bytes.push_back(static_cast<char>((c << 6) | d));
-        }
-        pos += 4;
-    }
-    if (pos == text.size() || schema.ignoresParseErrors()) {
-        return pos == text.size();
+    bool valid = binaryjson::decode(text, bytes);
+    if (valid || schema.ignoresParseErrors()) {
+        return valid;
     }
     throw std::invalid_argument("Invalid Base64 in CSV binary field");
 }
@@ -293,8 +264,7 @@ BinaryRowData* CsvConverter::convert(const CsvRow& csvRow)
             if (parseCsvDouble(value, parsed)) {
                 rowData->setDouble(i, parsed);
             } else {
-                LOG("CsvConverter: Invalid double value '" << value << "' for column " << i
-                                                           << ", setting it as null.");
+                LOG("CsvConverter: Invalid double value '" << value << "' for column " << i << ", setting it as null.");
                 rowData->setNullAt(i);
             }
         } else if (type == omniruntime::type::DataTypeId::OMNI_FLOAT) {
@@ -340,8 +310,8 @@ BinaryRowData* CsvConverter::convert(const CsvRow& csvRow)
             try {
                 static int milliSec = 3;
                 const auto timestamp = type == omniruntime::type::DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE
-                    ? TimestampData::fromLocalTimeString(value)
-                    : TimestampData::fromString(value);
+                                           ? TimestampData::fromLocalTimeString(value)
+                                           : TimestampData::fromString(value);
                 rowData->setTimestamp(i, timestamp, milliSec);
             } catch (...) {
                 rowData->setNullAt(i);
@@ -378,8 +348,8 @@ inline void SetNullAt(
     omnistream::VectorBatch* vectorBatch, size_t colIndex, size_t rowIndex, omniruntime::type::DataTypeId type)
 {
     auto* vec = vectorBatch->Get(colIndex);
-    if (type == omniruntime::type::DataTypeId::OMNI_VARCHAR || type == omniruntime::type::DataTypeId::OMNI_CHAR
-        || type == OMNI_VARBINARY) {
+    if (type == omniruntime::type::DataTypeId::OMNI_VARCHAR || type == omniruntime::type::DataTypeId::OMNI_CHAR ||
+        type == OMNI_VARBINARY) {
         reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(vec)
             ->SetNull(rowIndex);
     } else {
@@ -597,8 +567,9 @@ omnistream::VectorBatch* CsvConverter::convert(std::vector<CsvRow>& csvRows, std
                 case OMNI_VARBINARY: {
                     std::string bytes;
                     if (decodeCsvBinary(nodeValue, bytes, schema)) {
-                        auto* vec = static_cast<omniruntime::vec::Vector<
-                            omniruntime::vec::LargeStringContainer<std::string_view>>*>(vectorBatch->Get(colIndex));
+                        auto* vec = static_cast<
+                            omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
+                            vectorBatch->Get(colIndex));
                         vec->SetValue(rowIndex, bytes);
                     } else {
                         SetNullAt(vectorBatch.get(), colIndex, rowIndex, nodeType);

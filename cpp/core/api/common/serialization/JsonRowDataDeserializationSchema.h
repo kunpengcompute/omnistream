@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include "core/include/BinaryJson.h"
 #include "core/api/common/serialization/DeserializationSchema.h"
 #include "table/types/logical/LogicTypeUtils.h"
 #include "table/types/logical/LogicalType.h"
@@ -47,6 +48,7 @@ public:
         std::regex pattern(R"(DECIMAL\d*\((\d+),\s*(\d+)\))");
         std::smatch match;
         for (const auto& type : outputTypes) {
+            binaryFields.push_back(omnistream::binaryjson::isBinary(type));
             if (LogicTypeUtils::startsWith(type, "TIMESTAMP_WITH_LOCAL_TIME_ZONE(")) {
                 fieldTypes.push_back(DataTypeId::OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE);
             } else {
@@ -150,7 +152,15 @@ public:
                     omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
                     vectorBatch->Get(colIndex));
                 std::string value;
-                if (fieldIt->is_string()) {
+                if (binaryFields[colIndex]) {
+                    if (!fieldIt->is_string()) {
+                        vectorBatch->Get(colIndex)->SetNull(rowIndex);
+                        return;
+                    }
+                    if (!omnistream::binaryjson::decode(fieldIt->get_ref<const std::string&>(), value)) {
+                        throw std::invalid_argument("Invalid Base64 in JSON binary field");
+                    }
+                } else if (fieldIt->is_string()) {
                     value = fieldIt->get<std::string>();
                 } else {
                     value = fieldIt->dump(); // 支持数值类型隐式转换
@@ -383,6 +393,8 @@ private:
     }
 
     std::vector<std::string> fieldNames;
+    // BINARY and VARCHAR share the same physical vector in Kafka.
+    std::vector<bool> binaryFields;
     std::vector<omniruntime::type::DataTypeId> fieldTypes;
     std::vector<int32_t> decimalScales;
     bool flinkCompatibleConversions = false;

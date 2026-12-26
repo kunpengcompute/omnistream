@@ -195,15 +195,7 @@ void JsonRowDataDeserializationSchema::setColValue(
                 column, row, TimestampData::fromLocalTimeString(value.get<std::string>()).getMillisecond());
             break;
         case DataTypeId::OMNI_CHAR:
-        case DataTypeId::OMNI_VARCHAR: {
-            auto* vector =
-                reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
-                    batch.Get(column));
-            const std::string text = value.is_string() ? value.get<std::string>() : value.dump();
-            std::string_view view(text);
-            vector->SetValue(row, view);
-            break;
-        }
+        case DataTypeId::OMNI_VARCHAR:
         case DataTypeId::OMNI_DATE32:
         case DataTypeId::OMNI_DOUBLE:
         case DataTypeId::OMNI_DECIMAL64:

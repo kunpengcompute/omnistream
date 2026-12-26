@@ -10,6 +10,7 @@
  * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
  */
 
+#include "core/include/BinaryJson.h"
 #include "DynamicKafkaRecordSerializationSchema.h"
 #include "data/vectorbatch/VectorBatch.h"
 #include "table/types/logical/LogicalType.h"
@@ -17,6 +18,7 @@
 #include "OmniOperatorJIT/core/src/type/TimestampConversion.h"
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <regex>
 
 using namespace omniruntime::type;
@@ -118,6 +120,13 @@ void DynamicKafkaRecordSerializationSchema::RowToJson(RowData* row)
             j[inputFields_[i]] = *row->getLong(i);
         } else if (inputTypes_[i] == "BOOLEAN") {
             j[inputFields_[i]] = *row->getInt(i);
+        } else if (omnistream::binaryjson::isBinary(inputTypes_[i])) {
+            std::unique_ptr<BinaryStringData> bytes(row->getString(i));
+            if (!bytes) {
+                throw std::runtime_error("Missing Kafka binary field");
+            }
+            auto* data = reinterpret_cast<const char*>(bytes->toBytes());
+            j[inputFields_[i]] = omnistream::binaryjson::encode(std::string_view(data, bytes->getSizeInBytes()));
         } else if (
             inputTypes_[i] == "STRING" || inputTypes_[i] == "VARCHAR" || inputTypes_[i] == "VARCHAR(2147483647)") {
             BinaryStringData* stringRowData = row->getString(i);
@@ -177,6 +186,7 @@ DynamicKafkaRecordSerializationSchema::DynamicKafkaRecordSerializationSchema(con
 {
     for (const auto& type : description.at("physicalTypes")) {
         const auto& name = type.get_ref<const std::string&>();
+        inputTypes_.push_back(name);
         physicalTypes.push_back(LogicalType::flinkTypeToOmniTypeId(name));
         decimalInfo.push_back(LogicalType::parseDecimalPrecisionScale(name));
     }
@@ -214,12 +224,19 @@ std::string DynamicKafkaRecordSerializationSchema::serializeProjection(
             }
             case OMNI_BOOLEAN: value = static_cast<Vector<bool>*>(vector)->GetValue(rowIndex); break;
             case OMNI_CHAR:
-            case OMNI_VARCHAR:
-                value = vector->GetEncoding() == OMNI_FLAT
-                            ? static_cast<Vector<LargeStringContainer<std::string_view>>*>(vector)->GetValue(rowIndex)
-                            : static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>*>(vector)
-                                  ->GetValue(rowIndex);
+            case OMNI_VARCHAR: {
+                auto bytes =
+                    vector->GetEncoding() == OMNI_FLAT
+                        ? static_cast<Vector<LargeStringContainer<std::string_view>>*>(vector)->GetValue(rowIndex)
+                        : static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>*>(vector)
+                              ->GetValue(rowIndex);
+                if (omnistream::binaryjson::isBinary(inputTypes_[column])) {
+                    value = omnistream::binaryjson::encode(bytes);
+                } else {
+                    value = bytes;
+                }
                 break;
+            }
             case OMNI_DATE32:
                 value = omniruntime::type::util::ToIso8601(static_cast<Vector<int32_t>*>(vector)->GetValue(rowIndex));
                 break;

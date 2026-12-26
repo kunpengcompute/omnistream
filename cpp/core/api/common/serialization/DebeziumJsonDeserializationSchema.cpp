@@ -40,8 +40,7 @@ std::string replicaIdentityError(const std::string& op)
 
 bool isStringType(omniruntime::type::DataTypeId type)
 {
-    return type == omniruntime::type::DataTypeId::OMNI_CHAR ||
-           type == omniruntime::type::DataTypeId::OMNI_VARCHAR;
+    return type == omniruntime::type::DataTypeId::OMNI_CHAR || type == omniruntime::type::DataTypeId::OMNI_VARCHAR;
 }
 
 bool isTimestampLtzType(omniruntime::type::DataTypeId type)
@@ -112,8 +111,7 @@ void DebeziumJsonDeserializationSchema::parseMetadata(const nlohmann::json& desc
     }
 }
 
-bool DebeziumJsonDeserializationSchema::readLongField(
-    const nlohmann::json& object, const char* key, int64_t& value)
+bool DebeziumJsonDeserializationSchema::readLongField(const nlohmann::json& object, const char* key, int64_t& value)
 {
     if (!object.is_object()) {
         return false;
@@ -168,23 +166,20 @@ bool DebeziumJsonDeserializationSchema::readStringField(
 void DebeziumJsonDeserializationSchema::setStringValue(
     omnistream::VectorBatch* batch, int colIndex, int rowIndex, const std::string& value)
 {
-    auto stringVec = reinterpret_cast<
-        omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(batch->Get(colIndex));
+    auto stringVec =
+        reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
+            batch->Get(colIndex));
     std::string_view strView(value.data(), value.size());
     stringVec->SetValue(rowIndex, strView);
 }
 
-void DebeziumJsonDeserializationSchema::setNull(
-    omnistream::VectorBatch* batch, int colIndex, int rowIndex)
+void DebeziumJsonDeserializationSchema::setNull(omnistream::VectorBatch* batch, int colIndex, int rowIndex)
 {
     batch->Get(colIndex)->SetNull(rowIndex);
 }
 
 void DebeziumJsonDeserializationSchema::fillMetadata(
-    const nlohmann::json& schemaRoot,
-    const nlohmann::json& payload,
-    omnistream::VectorBatch* batch,
-    int rowIndex)
+    const nlohmann::json& schemaRoot, const nlohmann::json& payload, omnistream::VectorBatch* batch, int rowIndex)
 {
     for (const auto& meta : metadataColumns) {
         const auto type = fieldTypes[meta.outputIndex];
@@ -255,7 +250,8 @@ void DebeziumJsonDeserializationSchema::collectRows(
     if (rows.empty()) {
         return;
     }
-    auto* batch = omnistream::VectorBatch::CreateVectorBatch(static_cast<int>(rows.size()), fieldTypes);
+    std::unique_ptr<omnistream::VectorBatch> batch(
+        omnistream::VectorBatch::CreateVectorBatch(static_cast<int>(rows.size()), fieldTypes));
     for (size_t i = 0; i < rows.size(); ++i) {
         const EmittedRow& emitted = rows[i];
         const int rowIndex = static_cast<int>(i);
@@ -263,21 +259,21 @@ void DebeziumJsonDeserializationSchema::collectRows(
             // Flink sets the offending field to null and keeps the row when ignore-parse-errors
             // is enabled; only failures while building the envelope drop the whole message.
             try {
-                rowDeserializer.setColValue(rowIndex, col, batch, *emitted.rowJson);
+                rowDeserializer.setColValue(rowIndex, col, batch.get(), *emitted.rowJson);
             } catch (const std::exception&) {
                 if (!ignoreParseErrors) {
                     throw;
                 }
-                setNull(batch, col, rowIndex);
+                setNull(batch.get(), col, rowIndex);
             }
         }
-        fillMetadata(root, payload, batch, rowIndex);
+        fillMetadata(root, payload, batch.get(), rowIndex);
         batch->setRowKind(i, emitted.rowKind);
         if (hasTimestamp) {
             batch->setTimestamp(i, timestamp);
         }
     }
-    out->collect(batch);
+    out->collect(batch.release());
 }
 
 void DebeziumJsonDeserializationSchema::validateRow(nlohmann::json& rowJson)
@@ -287,8 +283,7 @@ void DebeziumJsonDeserializationSchema::validateRow(nlohmann::json& rowJson)
     }
     std::vector<omniruntime::type::DataTypeId> physicalTypes(
         fieldTypes.begin(), fieldTypes.begin() + physicalColumnCount);
-    std::unique_ptr<omnistream::VectorBatch> batch(
-        omnistream::VectorBatch::CreateVectorBatch(1, physicalTypes));
+    std::unique_ptr<omnistream::VectorBatch> batch(omnistream::VectorBatch::CreateVectorBatch(1, physicalTypes));
     for (int col = 0; col < physicalColumnCount; ++col) {
         rowDeserializer.setColValue(0, col, batch.get(), rowJson);
     }
@@ -331,8 +326,7 @@ void DebeziumJsonDeserializationSchema::processMessage(
                 // Flink's row converter only accepts JSON objects. With ignore-parse-errors the
                 // malformed side degrades to null, otherwise the whole message fails.
                 if (!ignoreParseErrors) {
-                    throw std::runtime_error(
-                        std::string("the \"") + name + "\" field is not a JSON object");
+                    throw std::runtime_error(std::string("the \"") + name + "\" field is not a JSON object");
                 }
                 return;
             }
@@ -390,8 +384,7 @@ void DebeziumJsonDeserializationSchema::processMessage(
     }
 }
 
-void DebeziumJsonDeserializationSchema::deserialize(
-    const uint8_t* message, size_t length, Collector* out)
+void DebeziumJsonDeserializationSchema::deserialize(const uint8_t* message, size_t length, Collector* out)
 {
     processMessage(message, length, false, 0, out);
 }
