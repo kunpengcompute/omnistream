@@ -21,6 +21,8 @@
 #include <nlohmann/json.hpp>
 
 #include "core/api/common/serialization/DebeziumJsonDeserializationSchema.h"
+#include "connector/kafka/sink/DynamicKafkaRecordSerializationSchema.h"
+#include "table/data/binary/BinaryRowData.h"
 #include "functions/Collector.h"
 
 namespace {
@@ -48,8 +50,11 @@ public:
     std::vector<std::unique_ptr<VectorBatch>> batches;
 };
 
-json MakeDescription(const std::vector<std::string>& names, const std::vector<std::string>& types,
-    bool schemaInclude = false, bool ignoreParseErrors = false,
+json MakeDescription(
+    const std::vector<std::string>& names,
+    const std::vector<std::string>& types,
+    bool schemaInclude = false,
+    bool ignoreParseErrors = false,
     const std::vector<std::string>& metadata = {})
 {
     json description;
@@ -65,9 +70,16 @@ json AllTypesDescription(bool schemaInclude = false, bool ignoreParseErrors = fa
 {
     return MakeDescription(
         {"c", "bi", "i", "vc", "bo", "s", "d", "t", "ts", "tsltz"},
-        {"CHAR", "BIGINT", "INTEGER", "VARCHAR(20)", "BOOLEAN", "VARCHAR(2147483647)", "DATE",
-            "TIME_WITHOUT_TIME_ZONE(3)", "TIMESTAMP_WITHOUT_TIME_ZONE(3)",
-            "TIMESTAMP_WITH_LOCAL_TIME_ZONE(3)"},
+        {"CHAR",
+         "BIGINT",
+         "INTEGER",
+         "VARCHAR(20)",
+         "BOOLEAN",
+         "VARCHAR(2147483647)",
+         "DATE",
+         "TIME_WITHOUT_TIME_ZONE(3)",
+         "TIMESTAMP_WITHOUT_TIME_ZONE(3)",
+         "TIMESTAMP_WITH_LOCAL_TIME_ZONE(3)"},
         schemaInclude,
         ignoreParseErrors);
 }
@@ -111,6 +123,84 @@ void ExpectAllTypesRow(VectorBatch* batch, int row, int32_t id, const std::strin
 
 } // namespace
 
+TEST(DebeziumJsonDeserializationSchemaTest, BinaryUpdateRoundTripsThroughUpsertKafka)
+{
+    auto plan = MakeDescription(
+        {"id", "fixed", "bytes", "text"}, {"INTEGER", "BINARY(4) NOT NULL", "VARBINARY", "VARCHAR(20)"});
+    DebeziumJsonDeserializationSchema schema(plan);
+    auto batch = Decode(schema, R"({"op":"u","before":{"id":1,"fixed":"AP+AQQ==","bytes":null},
+        "after":{"id":1,"fixed":"AP+AQQ==","bytes":"","text":"AP+AQQ=="}})");
+    ASSERT_NE(batch, nullptr);
+    EXPECT_EQ(
+        GetString(batch.get(), 1, 0),
+        std::string(
+            "\0\xff\x80"
+            "A",
+            4));
+    EXPECT_TRUE(batch->Get(2)->IsNull(0));
+    EXPECT_FALSE(batch->Get(2)->IsNull(1));
+    EXPECT_EQ(GetString(batch.get(), 2, 1), "");
+    EXPECT_EQ(GetString(batch.get(), 3, 1), "AP+AQQ==");
+    plan["physicalTypes"] = plan.at("outputTypes");
+    plan["keyProjection"] = {0};
+    plan["keyFieldNames"] = {"id"};
+    plan["valueProjection"] = {2, 1, 3};
+    plan["valueFieldNames"] = {"bytes", "fixed", "text"};
+    DynamicKafkaRecordSerializationSchema sink(plan);
+    auto record = sink.serializeUpsert(batch.get(), 1);
+    ASSERT_TRUE(record.value.has_value());
+    EXPECT_EQ(json::parse(*record.value), json::parse(R"({"fixed":"AP+AQQ==","bytes":"","text":"AP+AQQ=="})"));
+}
+
+TEST(DebeziumJsonDeserializationSchemaTest, BinaryParseErrorsAreFieldLocal)
+{
+    auto plan = MakeDescription({"a", "b"}, {"VARBINARY(8)", "BINARY"}, false, true);
+    DebeziumJsonDeserializationSchema schema(plan);
+    auto batch = Decode(schema, R"({"op":"c","after":{"a":"AA=A","b":"/w=="}})");
+    ASSERT_NE(batch, nullptr);
+    EXPECT_TRUE(batch->Get(0)->IsNull(0));
+    EXPECT_EQ(GetString(batch.get(), 1, 0), std::string("\xff", 1));
+    plan["debeziumIgnoreParseErrors"] = false;
+    DebeziumJsonDeserializationSchema strict(plan);
+    EXPECT_THROW(Decode(strict, R"({"op":"c","after":{"a":"AA=A"}})"), std::runtime_error);
+}
+
+TEST(JsonRowDataDeserializationSchemaTest, KafkaRowDataWritesRawBinaryAsBase64)
+{
+    std::vector<std::string> names{"a", "b"};
+    std::vector<std::string> types{"BINARY(2)", "VARBINARY(10)"};
+    DynamicKafkaRecordSerializationSchema schema(names, types);
+    std::unique_ptr<BinaryRowData> row(BinaryRowData::createBinaryRowDataWithMem(2));
+    row->setStringView(0, std::string_view("\0\xff", 2));
+    row->setStringView(1, "12345678");
+    auto record = schema.Serialize(row.get());
+    std::string result(record.value, record.valueLen);
+    free(record.value);
+    EXPECT_EQ(result, R"({"a":"AP8=","b":"MTIzNDU2Nzg="})");
+}
+
+TEST(JsonRowDataDeserializationSchemaTest, KafkaBinaryRoundTripAndInvalidPadding)
+{
+    auto plan = MakeDescription({"a", "b"}, {"VARBINARY(8)", "BINARY"});
+    JsonRowDataDeserializationSchema schema(plan);
+    CollectingCollector collector;
+    const std::string good = R"({"a":"AP8=","b":"AA=="})";
+    schema.deserialize(reinterpret_cast<const uint8_t*>(good.data()), good.size(), &collector);
+    ASSERT_EQ(collector.batches.size(), 1);
+    auto& batch = collector.batches.front();
+    EXPECT_EQ(GetString(batch.get(), 0, 0), std::string("\0\xff", 2));
+    auto names = plan.at("outputNames").get<std::vector<std::string>>();
+    auto types = plan.at("outputTypes").get<std::vector<std::string>>();
+    DynamicKafkaRecordSerializationSchema sink(names, types);
+    auto record = sink.Serialize(batch.get(), 0);
+    std::string result(record.value, record.valueLen);
+    free(record.value);
+    EXPECT_EQ(result, good);
+    const std::string bad = R"({"a":"AA="})";
+    EXPECT_THROW(
+        schema.deserialize(reinterpret_cast<const uint8_t*>(bad.data()), bad.size(), &collector), std::runtime_error);
+}
+
 TEST(DebeziumJsonDeserializationSchemaTest, DecodesAllSupportedTypes)
 {
     json description = AllTypesDescription();
@@ -134,7 +224,8 @@ TEST(DebeziumJsonDeserializationSchemaTest, UpdateEmitsBeforeThenAfter)
 {
     json description = AllTypesDescription();
     DebeziumJsonDeserializationSchema schema(description);
-    const std::string message = R"({"before":{"c":"A","bi":1,"i":1,"vc":"old","bo":false,"s":"before","d":"2024-01-01","t":"00:00:00","ts":"2024-01-01 00:00:00.000","tsltz":"2024-01-01T00:00:00.000Z"},"after":{"c":"B","bi":2,"i":2,"vc":"new","bo":true,"s":"after","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"op":"u","ts_ms":1704164645006})";
+    const std::string message =
+        R"({"before":{"c":"A","bi":1,"i":1,"vc":"old","bo":false,"s":"before","d":"2024-01-01","t":"00:00:00","ts":"2024-01-01 00:00:00.000","tsltz":"2024-01-01T00:00:00.000Z"},"after":{"c":"B","bi":2,"i":2,"vc":"new","bo":true,"s":"after","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"op":"u","ts_ms":1704164645006})";
     auto batch = Decode(schema, message);
 
     ASSERT_NE(batch, nullptr);
@@ -153,7 +244,8 @@ TEST(DebeziumJsonDeserializationSchemaTest, DeleteUsesBefore)
 {
     json description = AllTypesDescription();
     DebeziumJsonDeserializationSchema schema(description);
-    const std::string message = R"({"before":{"c":"A","bi":7,"i":7,"vc":"gone","bo":true,"s":"gone","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"after":null,"op":"d","ts_ms":1704164645006})";
+    const std::string message =
+        R"({"before":{"c":"A","bi":7,"i":7,"vc":"gone","bo":true,"s":"gone","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"after":null,"op":"d","ts_ms":1704164645006})";
     auto batch = Decode(schema, message);
 
     ASSERT_NE(batch, nullptr);
@@ -190,7 +282,8 @@ TEST(DebeziumJsonDeserializationSchemaTest, DecodesSchemaIncludedEnvelope)
 {
     json description = AllTypesDescription(true);
     DebeziumJsonDeserializationSchema schema(description);
-    const std::string message = R"({"schema":{"type":"struct"},"payload":{"before":null,"after":{"c":"A","bi":9007199254740993,"i":42,"vc":"hello","bo":true,"s":"world","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"source":{"db":"inventory","schema":"inventory","table":"products","ts_ms":1704164645006},"op":"c","ts_ms":1704164645006}})";
+    const std::string message =
+        R"({"schema":{"type":"struct"},"payload":{"before":null,"after":{"c":"A","bi":9007199254740993,"i":42,"vc":"hello","bo":true,"s":"world","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"source":{"db":"inventory","schema":"inventory","table":"products","ts_ms":1704164645006},"op":"c","ts_ms":1704164645006}})";
     auto batch = Decode(schema, message);
 
     ASSERT_NE(batch, nullptr);
@@ -225,7 +318,8 @@ TEST(DebeziumJsonDeserializationSchemaTest, IgnoreParseErrorsSetsFieldToNull)
 {
     json description = AllTypesDescription(false, true);
     DebeziumJsonDeserializationSchema schema(description);
-    const std::string message = R"({"before":null,"after":{"c":"A","bi":1,"i":"oops","vc":"hello","bo":true,"s":"world","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"op":"c","ts_ms":1})";
+    const std::string message =
+        R"({"before":null,"after":{"c":"A","bi":1,"i":"oops","vc":"hello","bo":true,"s":"world","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"op":"c","ts_ms":1})";
     auto batch = Decode(schema, message);
 
     ASSERT_NE(batch, nullptr);
@@ -239,7 +333,8 @@ TEST(DebeziumJsonDeserializationSchemaTest, FailOnParseErrorsThrows)
 {
     json description = AllTypesDescription(false, false);
     DebeziumJsonDeserializationSchema schema(description);
-    const std::string message = R"({"before":null,"after":{"c":"A","bi":1,"i":"oops","vc":"hello","bo":true,"s":"world","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"op":"c","ts_ms":1})";
+    const std::string message =
+        R"({"before":null,"after":{"c":"A","bi":1,"i":"oops","vc":"hello","bo":true,"s":"world","d":"2024-01-02","t":"12:34:56","ts":"2024-01-02 03:04:05.006","tsltz":"2024-01-02T03:04:05.006Z"},"op":"c","ts_ms":1})";
     EXPECT_THROW(Decode(schema, message), std::exception);
 }
 
@@ -273,24 +368,21 @@ TEST(DebeziumJsonDeserializationSchemaTest, NonObjectBeforeAfterFollowsFlinkSema
 
 TEST(DebeziumJsonDeserializationSchemaTest, FailsOnInvalidUnusedBefore)
 {
-    const std::string message =
-        R"({"before":{"i":"oops"},"after":{"i":1},"op":"c","ts_ms":1})";
+    const std::string message = R"({"before":{"i":"oops"},"after":{"i":1},"op":"c","ts_ms":1})";
     DebeziumJsonDeserializationSchema schema(AllTypesDescription(false, false));
     EXPECT_THROW(Decode(schema, message), std::exception);
 }
 
 TEST(DebeziumJsonDeserializationSchemaTest, FailsOnInvalidUnusedAfter)
 {
-    const std::string message =
-        R"({"before":{"i":1},"after":{"i":"oops"},"op":"d","ts_ms":1})";
+    const std::string message = R"({"before":{"i":1},"after":{"i":"oops"},"op":"d","ts_ms":1})";
     DebeziumJsonDeserializationSchema schema(AllTypesDescription(false, false));
     EXPECT_THROW(Decode(schema, message), std::exception);
 }
 
 TEST(DebeziumJsonDeserializationSchemaTest, IgnoresInvalidUnusedBeforeWhenIgnoringParseErrors)
 {
-    const std::string message =
-        R"({"before":{"i":"oops"},"after":{"i":1},"op":"c","ts_ms":1})";
+    const std::string message = R"({"before":{"i":"oops"},"after":{"i":1},"op":"c","ts_ms":1})";
     DebeziumJsonDeserializationSchema schema(AllTypesDescription(false, true));
     auto batch = Decode(schema, message);
 
@@ -302,8 +394,7 @@ TEST(DebeziumJsonDeserializationSchemaTest, IgnoresInvalidUnusedBeforeWhenIgnori
 
 TEST(DebeziumJsonDeserializationSchemaTest, IgnoresInvalidUnusedAfterWhenIgnoringParseErrors)
 {
-    const std::string message =
-        R"({"before":{"i":1},"after":{"i":"oops"},"op":"d","ts_ms":1})";
+    const std::string message = R"({"before":{"i":1},"after":{"i":"oops"},"op":"d","ts_ms":1})";
     DebeziumJsonDeserializationSchema schema(AllTypesDescription(false, true));
     auto batch = Decode(schema, message);
 
@@ -315,8 +406,7 @@ TEST(DebeziumJsonDeserializationSchemaTest, IgnoresInvalidUnusedAfterWhenIgnorin
 
 TEST(DebeziumJsonDeserializationSchemaTest, AcceptsValidUnusedSide)
 {
-    const std::string message =
-        R"({"before":{"i":2},"after":{"i":1},"op":"c","ts_ms":1})";
+    const std::string message = R"({"before":{"i":2},"after":{"i":1},"op":"c","ts_ms":1})";
     DebeziumJsonDeserializationSchema schema(AllTypesDescription(false, false));
     auto batch = Decode(schema, message);
 
@@ -339,17 +429,20 @@ TEST(DebeziumJsonDeserializationSchemaTest, UnknownOpHonoursIgnoreParseErrors)
 TEST(DebeziumJsonDeserializationSchemaTest, ReadsSupportedMetadataColumns)
 {
     json description = MakeDescription(
-        {"id", "schema", "ingestion-timestamp", "source.timestamp", "source.database", "source.schema",
-            "source.table"},
-        {"INTEGER", "VARCHAR(2147483647)", "TIMESTAMP_WITH_LOCAL_TIME_ZONE(3)",
-            "TIMESTAMP_WITH_LOCAL_TIME_ZONE(3)", "VARCHAR(2147483647)", "VARCHAR(2147483647)",
-            "VARCHAR(2147483647)"},
+        {"id", "schema", "ingestion-timestamp", "source.timestamp", "source.database", "source.schema", "source.table"},
+        {"INTEGER",
+         "VARCHAR(2147483647)",
+         "TIMESTAMP_WITH_LOCAL_TIME_ZONE(3)",
+         "TIMESTAMP_WITH_LOCAL_TIME_ZONE(3)",
+         "VARCHAR(2147483647)",
+         "VARCHAR(2147483647)",
+         "VARCHAR(2147483647)"},
         true,
         false,
-        {"schema", "ingestion-timestamp", "source.timestamp", "source.database", "source.schema",
-            "source.table"});
+        {"schema", "ingestion-timestamp", "source.timestamp", "source.database", "source.schema", "source.table"});
     DebeziumJsonDeserializationSchema schema(description);
-    const std::string message = R"({"schema":{"type":"struct"},"payload":{"before":null,"after":{"id":7},"source":{"db":"inventory","schema":"inv","table":"products","ts_ms":1704164645006},"op":"c","ts_ms":1704164645006}})";
+    const std::string message =
+        R"({"schema":{"type":"struct"},"payload":{"before":null,"after":{"id":7},"source":{"db":"inventory","schema":"inv","table":"products","ts_ms":1704164645006},"op":"c","ts_ms":1704164645006}})";
     auto batch = Decode(schema, message);
 
     ASSERT_NE(batch, nullptr);
@@ -365,11 +458,7 @@ TEST(DebeziumJsonDeserializationSchemaTest, ReadsSupportedMetadataColumns)
 
 TEST(DebeziumJsonDeserializationSchemaTest, RejectsUnsupportedMetadataKey)
 {
-    json description = MakeDescription({"id", "properties"}, {"INTEGER", "VARCHAR(2147483647)"}, false,
-        false, {"source.properties"});
-    EXPECT_THROW(
-        {
-            DebeziumJsonDeserializationSchema schema(description);
-        },
-        std::exception);
+    json description =
+        MakeDescription({"id", "properties"}, {"INTEGER", "VARCHAR(2147483647)"}, false, false, {"source.properties"});
+    EXPECT_THROW({ DebeziumJsonDeserializationSchema schema(description); }, std::exception);
 }
