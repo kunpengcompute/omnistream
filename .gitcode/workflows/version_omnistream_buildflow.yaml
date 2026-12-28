@@ -1,8 +1,5 @@
 name: OmniStream Version BuildFlow
 
-permissions:
-  repository: read
-
 on:
   workflow_dispatch:
     inputs:

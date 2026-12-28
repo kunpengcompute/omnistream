@@ -1,8 +1,5 @@
 name: OmniStream Version BuildFlow(schedule)
 
-permissions:
-  repository: read
-
 on:
   schedule:
     - cron: 05 23 * * 1-6
