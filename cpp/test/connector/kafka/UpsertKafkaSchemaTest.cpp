@@ -111,6 +111,122 @@ public:
     }
 };
 
+TEST(UpsertKafkaSchemaTest, IgnoreValueErrorsPreservesKeysRowsAndTombstones)
+{
+    using testing::Return;
+    auto plan = DESCRIPTION;
+    plan["ignoreParseErrors"] = true;
+    DynamicKafkaDeserializationSchema schema(plan);
+    std::string key = R"({"pk_user_id":7})";
+    std::string malformed = R"({"weight":)";
+    std::string invalidField = R"({"weight":"bad","region":"west"})";
+    std::string valid = R"({"weight":2.5,"region":"east"})";
+    std::string jsonNull = "null";
+    testing::NiceMock<KafkaMessage> good, broken, partial, literalNull, deleted;
+    auto configure = [&](KafkaMessage& msg, std::string* payload, int64_t ts) {
+        ON_CALL(msg, key()).WillByDefault(Return(&key));
+        ON_CALL(msg, payload()).WillByDefault(Return(payload ? payload->data() : nullptr));
+        ON_CALL(msg, len()).WillByDefault(Return(payload ? payload->size() : 0));
+        ON_CALL(msg, timestamp())
+            .WillByDefault(Return(RdKafka::MessageTimestamp{RdKafka::MessageTimestamp::MSG_TIMESTAMP_CREATE_TIME, ts}));
+    };
+    configure(good, &valid, 100);
+    configure(broken, &malformed, 200);
+    configure(partial, &invalidField, 300);
+    configure(literalNull, &jsonNull, 400);
+    configure(deleted, nullptr, 500);
+    TestCollector collector{};
+    schema.deserialize(std::vector<RdKafka::Message*>{&broken, &literalNull}, &collector);
+    ASSERT_EQ(collector.collectedData, nullptr);
+    schema.deserialize(std::vector<RdKafka::Message*>{&good, &broken, &partial, &literalNull, &deleted}, &collector);
+    std::unique_ptr<VectorBatch> batch(collector.collectedData);
+    ASSERT_NE(batch, nullptr);
+    ASSERT_EQ(batch->GetRowCount(), 3);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(batch->GetValueAt<int64_t>(1, i), 7);
+        EXPECT_EQ(batch->getTimestamp(i), 100 + 200 * i);
+        EXPECT_EQ(batch->getRowKind(i), i == 2 ? RowKind::DELETE : RowKind::INSERT);
+    }
+    EXPECT_DOUBLE_EQ(batch->GetValueAt<double>(3, 0), 2.5);
+    EXPECT_TRUE(batch->Get(3)->IsNull(1));
+    EXPECT_FALSE(batch->Get(0)->IsNull(1));
+    EXPECT_TRUE(batch->Get(0)->IsNull(2));
+    TestCollector strictOutput{};
+    DynamicKafkaDeserializationSchema strict(DESCRIPTION);
+    EXPECT_THROW(strict.deserialize(&broken, &strictOutput), nlohmann::json::exception);
+    EXPECT_THROW(strict.deserialize(&partial, &strictOutput), nlohmann::json::exception);
+    key = R"({"pk_user_id":"bad"})";
+    EXPECT_THROW(schema.deserialize(&good, &strictOutput), nlohmann::json::exception);
+    EXPECT_THROW(schema.deserialize(&broken, &strictOutput), nlohmann::json::exception);
+}
+
+TEST(UpsertKafkaSchemaTest, ChangeLogNormalize003MatchesFlinkJsonRows)
+{
+    using testing::Return;
+    const json plan = {
+        {"outputNames", {"c_int_a", "c_bigint_a", "c_bigint_b", "c_int_b"}},
+        {"outputTypes", {"INTEGER NOT NULL", "BIGINT", "BIGINT", "INTEGER"}},
+        {"keyProjection", {0}},
+        {"keyFieldNames", {"c_int_a"}},
+        {"valueProjection", {1, 2, 3}},
+        {"valueFieldNames", {"c_bigint_a", "c_bigint_b", "c_int_b"}},
+        {"ignoreParseErrors", true},
+    };
+    DynamicKafkaDeserializationSchema schema(plan);
+    std::string key = R"({"c_int_a":7})";
+    std::string values[] = {
+        R"({"c_bigint_a":120,"c_int_b":11})", R"({"c_bigint_a":)", R"({"c_bigint_a":"bad","c_int_b":22})", "null"};
+    testing::NiceMock<KafkaMessage> messages[5];
+    std::vector<RdKafka::Message*> records;
+    for (size_t i = 0; i < 5; ++i) {
+        ON_CALL(messages[i], key()).WillByDefault(Return(&key));
+        if (i < 4) {
+            ON_CALL(messages[i], payload()).WillByDefault(Return(values[i].data()));
+            ON_CALL(messages[i], len()).WillByDefault(Return(values[i].size()));
+        }
+        records.push_back(&messages[i]);
+    }
+    TestCollector collector{};
+    schema.deserialize(records, &collector);
+    std::unique_ptr<VectorBatch> batch(collector.collectedData);
+    ASSERT_NE(batch, nullptr);
+    ASSERT_EQ(batch->GetRowCount(), 3);
+    for (int row = 0; row < 3; ++row) {
+        EXPECT_EQ(batch->getRowKind(row), row == 2 ? RowKind::DELETE : RowKind::INSERT);
+        EXPECT_EQ(batch->GetValueAt<int32_t>(0, row), 7);
+        EXPECT_EQ(batch->Get(1)->IsNull(row), row != 0);
+        EXPECT_TRUE(batch->Get(2)->IsNull(row));
+        EXPECT_EQ(batch->Get(3)->IsNull(row), row == 2);
+    }
+    EXPECT_EQ(batch->GetValueAt<int64_t>(1, 0), 120);
+    EXPECT_EQ(batch->GetValueAt<int32_t>(3, 0), 11);
+    EXPECT_EQ(batch->GetValueAt<int32_t>(3, 1), 22);
+}
+
+TEST(UpsertKafkaSchemaTest, IgnoreValueErrorsOnlyAppliesToValueWithOverlappingKey)
+{
+    using testing::Return;
+    auto plan = DESCRIPTION;
+    plan["ignoreParseErrors"] = true;
+    plan["valueProjection"] = {1, 0};
+    plan["valueFieldNames"] = {"id", "region"};
+    DynamicKafkaDeserializationSchema schema(plan);
+    std::string key = R"({"pk_user_id":7})";
+    std::string value = R"({"id":"bad","region":"west"})";
+    testing::NiceMock<KafkaMessage> msg;
+    ON_CALL(msg, key()).WillByDefault(Return(&key));
+    ON_CALL(msg, payload()).WillByDefault(Return(value.data()));
+    ON_CALL(msg, len()).WillByDefault(Return(value.size()));
+    TestCollector collector{};
+    schema.deserialize(&msg, &collector);
+    std::unique_ptr<VectorBatch> batch(collector.collectedData);
+    ASSERT_NE(batch, nullptr);
+    EXPECT_TRUE(batch->Get(1)->IsNull(0));
+    EXPECT_FALSE(batch->Get(0)->IsNull(0));
+    key = R"({"pk_user_id":"bad"})";
+    EXPECT_THROW(schema.deserialize(&msg, &collector), nlohmann::json::exception);
+}
+
 TEST(UpsertKafkaSchemaTest, SerializesProjectedKeyValueAndTombstones)
 {
     DynamicKafkaRecordSerializationSchema schema(DESCRIPTION);

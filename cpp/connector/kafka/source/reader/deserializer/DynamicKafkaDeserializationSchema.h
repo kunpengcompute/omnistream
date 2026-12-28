@@ -30,6 +30,8 @@ public:
 private:
     std::vector<omniruntime::type::DataTypeId> types;
     JsonRowDataDeserializationSchema rowDeserializer;
+    bool ignoreValueParseErrors;
+    std::vector<bool> valueColumns;
     std::vector<int> keyProjection;
     std::vector<int> valueProjection;
     std::vector<std::string> keyNames;
