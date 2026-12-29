@@ -100,8 +100,7 @@ void ProcTimeRowsBoundedPrecedingFunction::parseDescription(const nlohmann::json
 {
     // Defense in depth: the factory only routes here for this very name; a
     // mismatching description must fail fast instead of mis-executing.
-    if (!config.contains("processFunction") ||
-        config["processFunction"].get<std::string>() != PROCESS_FUNCTION_NAME) {
+    if (!config.contains("processFunction") || config["processFunction"].get<std::string>() != PROCESS_FUNCTION_NAME) {
         throw std::runtime_error(
             "ProcTimeRowsBoundedPrecedingFunction: description processFunction mismatch: " + config.dump());
     }
@@ -134,10 +133,8 @@ void ProcTimeRowsBoundedPrecedingFunction::parseDescription(const nlohmann::json
     groupingIndices = config["grouping"].get<std::vector<int>>();
 
     if (!config.contains("aggInfoList") || !config["aggInfoList"].contains("aggregateCalls") ||
-        !config["aggInfoList"]["aggregateCalls"].is_array() ||
-        config["aggInfoList"]["aggregateCalls"].empty()) {
-        throw std::runtime_error(
-            "ProcTimeRowsBoundedPrecedingFunction: missing or empty aggInfoList.aggregateCalls");
+        !config["aggInfoList"]["aggregateCalls"].is_array() || config["aggInfoList"]["aggregateCalls"].empty()) {
+        throw std::runtime_error("ProcTimeRowsBoundedPrecedingFunction: missing or empty aggInfoList.aggregateCalls");
     }
     aggInfoList = config["aggInfoList"];
     accTypes = aggInfoList["accTypes"].get<std::vector<std::string>>();
@@ -206,8 +203,7 @@ void ProcTimeRowsBoundedPrecedingFunction::initAggFunctions(int& accStartingInde
         // Same range contract as the grouping indices in the constructor: an
         // argIndex outside inputTypes must fail construction instead of
         // indexing out of bounds below.
-        if (meta.aggIndex != -1 &&
-            (meta.aggIndex < 0 || meta.aggIndex >= static_cast<int>(inputTypes.size()))) {
+        if (meta.aggIndex != -1 && (meta.aggIndex < 0 || meta.aggIndex >= static_cast<int>(inputTypes.size()))) {
             throw std::runtime_error(
                 "ProcTimeRowsBoundedPrecedingFunction: aggregate arg index out of range: " +
                 std::to_string(meta.aggIndex));
@@ -239,8 +235,7 @@ void ProcTimeRowsBoundedPrecedingFunction::initAggFunctions(int& accStartingInde
             // fails loudly instead of mis-executing.
             function = new SumFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
         } else {
-            throw std::runtime_error(
-                "ProcTimeRowsBoundedPrecedingFunction: unsupported aggregate: " + meta.aggTypeStr);
+            throw std::runtime_error("ProcTimeRowsBoundedPrecedingFunction: unsupported aggregate: " + meta.aggTypeStr);
         }
         functions.push_back(function);
     }
@@ -289,8 +284,8 @@ void ProcTimeRowsBoundedPrecedingFunction::open(const Configuration& parameters)
     // BinaryRowData and the state uses the TopN "data-state" shape
     // MapState<RowData, List<RowData>> (ROW_BK + ROW_LIST_BK).
     omnistream::RowType inputRowType(true, this->inputTypes);
-    auto* listSerializer = new BinaryRowDataListSerializer(
-        static_cast<int>(inputTypes.size()), new RowDataSerializer(&inputRowType));
+    auto* listSerializer =
+        new BinaryRowDataListSerializer(static_cast<int>(inputTypes.size()), new RowDataSerializer(&inputRowType));
     omnistream::RowType tsRowType(false, std::vector<std::string>{"BIGINT"});
     auto* inputDesc = new MapStateDescriptor<RowData*, std::vector<RowData*>*>(
         "inputState", new RowDataSerializer(&tsRowType), listSerializer);
@@ -419,8 +414,9 @@ void ProcTimeRowsBoundedPrecedingFunction::processRowForKey(RowData* input, RowD
                 // last scan), corrupting newSmallestTs. Java iterates the
                 // backend directly (keys().iterator()), so clearing keeps us
                 // byte-identical with it.
-                auto* rocksInputState = dynamic_cast<
-                    RocksdbMapState<RowData*, VoidNamespace, RowData*, std::vector<RowData*>*>*>(inputState);
+                auto* rocksInputState =
+                    dynamic_cast<RocksdbMapState<RowData*, VoidNamespace, RowData*, std::vector<RowData*>*>*>(
+                        inputState);
                 if (rocksInputState != nullptr) {
                     rocksInputState->clearEntriesCache();
                 }
@@ -568,8 +564,7 @@ int64_t ProcTimeRowsBoundedPrecedingFunction::currentProcessingTimeMillis()
     // the C++ KeyedProcessOperator, so the operator reads the wall clock
     // directly (the same approach as SliceAssigners). Java's
     // currentProcessingTime is likewise "now" at element processing.
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::system_clock::now().time_since_epoch())
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
         .count();
 }
 
@@ -589,30 +584,27 @@ RowData* ProcTimeRowsBoundedPrecedingFunction::materialiseRow(omnistream::Vector
     }
     BinaryRowData* row = BinaryRowData::createBinaryRowDataWithMem(colsCount);
     for (int32_t i = 0; i < colsCount; i++) {
+        if (batch->Get(i)->IsNull(rowId)) {
+            row->setNullAt(i);
+            continue;
+        }
         const std::string& typeStr = inputTypes[i];
         if (typeStr == "BIGINT" || typeStr.find("TIMESTAMP") != std::string::npos) {
-            row->setLong(
-                i,
-                reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(batch->Get(i))->GetValue(rowId));
+            row->setLong(i, reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(batch->Get(i))->GetValue(rowId));
         } else if (typeStr == "INTEGER") {
-            row->setInt(
-                i, reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(batch->Get(i))->GetValue(rowId));
+            row->setInt(i, reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(batch->Get(i))->GetValue(rowId));
         } else if (typeStr == "DOUBLE") {
             // Native 8-byte IEEE754 slot (Java BinaryRowData equivalent):
             // setDouble keeps the exact bits; an arithmetic setLong would
             // silently truncate 3.14 to 3.
-            row->setDouble(
-                i, reinterpret_cast<omniruntime::vec::Vector<double>*>(batch->Get(i))->GetValue(rowId));
+            row->setDouble(i, reinterpret_cast<omniruntime::vec::Vector<double>*>(batch->Get(i))->GetValue(rowId));
         } else if (typeStr == "BOOLEAN") {
-            row->setInt(
-                i, reinterpret_cast<omniruntime::vec::Vector<bool>*>(batch->Get(i))->GetValue(rowId));
-        } else if (
-            typeStr == "STRING" || typeStr == "VARCHAR" ||
-            typeStr == "VARCHAR(2147483647)") {
-            auto str = reinterpret_cast<
-                omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
-                batch->Get(i))
-                              ->GetValue(rowId);
+            row->setInt(i, reinterpret_cast<omniruntime::vec::Vector<bool>*>(batch->Get(i))->GetValue(rowId));
+        } else if (typeStr == "STRING" || typeStr == "VARCHAR" || typeStr == "VARCHAR(2147483647)") {
+            auto str =
+                reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
+                    batch->Get(i))
+                    ->GetValue(rowId);
             // The bytes are UTF-8. Widening them BYTE-WISE into a u32string
             // (the previous std::u32string(it, it) construction) turns a
             // multi-byte sequence into one code point per byte: 0xC3 0xA9
@@ -627,16 +619,14 @@ RowData* ProcTimeRowsBoundedPrecedingFunction::materialiseRow(omnistream::Vector
             row->setString(i, new BinaryStringData(u32Str));
         } else {
             delete row;
-            throw std::runtime_error(
-                "ProcTimeRowsBoundedPrecedingFunction: unsupported input column type: " + typeStr);
+            throw std::runtime_error("ProcTimeRowsBoundedPrecedingFunction: unsupported input column type: " + typeStr);
         }
     }
     row->setRowKind(batch->getRowKind(rowId));
     return row;
 }
 
-void ProcTimeRowsBoundedPrecedingFunction::processElement(
-    RowData* input, Context* ctx, TimestampedCollector* out)
+void ProcTimeRowsBoundedPrecedingFunction::processElement(RowData* input, Context* ctx, TimestampedCollector* out)
 {
     // Single-row entry point (unit tests). The production path is processBatch.
     long currentTime = currentProcessingTimeMillis();
@@ -769,8 +759,7 @@ omnistream::VectorBatch* ProcTimeRowsBoundedPrecedingFunction::createOutputBatch
             default: {
                 delete outputBatch;
                 throw std::runtime_error(
-                    "ProcTimeRowsBoundedPrecedingFunction: unsupported output column type: " +
-                    outputTypes[colIndex]);
+                    "ProcTimeRowsBoundedPrecedingFunction: unsupported output column type: " + outputTypes[colIndex]);
             }
         }
     }

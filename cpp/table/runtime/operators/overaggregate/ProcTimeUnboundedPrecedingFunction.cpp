@@ -91,8 +91,7 @@ void ProcTimeUnboundedPrecedingFunction::parseDescription(const nlohmann::json& 
 {
     // Defense in depth: the factory only routes here for this very name; a
     // mismatching description must fail fast instead of mis-executing.
-    if (!config.contains("processFunction") ||
-        config["processFunction"].get<std::string>() != PROCESS_FUNCTION_NAME) {
+    if (!config.contains("processFunction") || config["processFunction"].get<std::string>() != PROCESS_FUNCTION_NAME) {
         throw std::runtime_error(
             "ProcTimeUnboundedPrecedingFunction: description processFunction mismatch: " + config.dump());
     }
@@ -117,8 +116,7 @@ void ProcTimeUnboundedPrecedingFunction::parseDescription(const nlohmann::json& 
     groupingIndices = config["grouping"].get<std::vector<int>>();
 
     if (!config.contains("aggInfoList") || !config["aggInfoList"].contains("aggregateCalls") ||
-        !config["aggInfoList"]["aggregateCalls"].is_array() ||
-        config["aggInfoList"]["aggregateCalls"].empty()) {
+        !config["aggInfoList"]["aggregateCalls"].is_array() || config["aggInfoList"]["aggregateCalls"].empty()) {
         throw std::runtime_error("ProcTimeUnboundedPrecedingFunction: missing or empty aggInfoList.aggregateCalls");
     }
     aggInfoList = config["aggInfoList"];
@@ -328,35 +326,30 @@ void ProcTimeUnboundedPrecedingFunction::materialiseAggValue()
 RowData* ProcTimeUnboundedPrecedingFunction::materialiseRow(omnistream::VectorBatch* batch, int rowId)
 {
     // Same pattern as OutputConversionOperator::getEntireRow: materialise one
-    // owned BinaryRowData from the columnar batch. v1 test matrix uses
-    // non-null BIGINT keys/arguments (Nexmark), null columns in the input are
-    // not modelled here yet.
+    // owned BinaryRowData from the columnar batch.
     int colsCount = batch->GetVectorCount();
     BinaryRowData* row = BinaryRowData::createBinaryRowDataWithMem(colsCount);
     for (int32_t i = 0; i < colsCount; i++) {
+        if (batch->Get(i)->IsNull(rowId)) {
+            row->setNullAt(i);
+            continue;
+        }
         const std::string& typeStr = inputTypes[i];
         if (typeStr == "BIGINT" || typeStr.find("TIMESTAMP") != std::string::npos) {
-            row->setLong(
-                i,
-                reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(batch->Get(i))->GetValue(rowId));
+            row->setLong(i, reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(batch->Get(i))->GetValue(rowId));
         } else if (typeStr == "INTEGER") {
-            row->setInt(
-                i, reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(batch->Get(i))->GetValue(rowId));
+            row->setInt(i, reinterpret_cast<omniruntime::vec::Vector<int32_t>*>(batch->Get(i))->GetValue(rowId));
         } else if (typeStr == "DOUBLE") {
             // Native 8-byte IEEE754 slot: setDouble keeps the exact bits; an
             // arithmetic setLong would silently truncate 3.14 to 3.
-            row->setDouble(
-                i, reinterpret_cast<omniruntime::vec::Vector<double>*>(batch->Get(i))->GetValue(rowId));
+            row->setDouble(i, reinterpret_cast<omniruntime::vec::Vector<double>*>(batch->Get(i))->GetValue(rowId));
         } else if (typeStr == "BOOLEAN") {
-            row->setInt(
-                i, reinterpret_cast<omniruntime::vec::Vector<bool>*>(batch->Get(i))->GetValue(rowId));
-        } else if (
-            typeStr == "STRING" || typeStr == "VARCHAR" ||
-            typeStr == "VARCHAR(2147483647)") {
-            auto str = reinterpret_cast<
-                omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
-                batch->Get(i))
-                              ->GetValue(rowId);
+            row->setInt(i, reinterpret_cast<omniruntime::vec::Vector<bool>*>(batch->Get(i))->GetValue(rowId));
+        } else if (typeStr == "STRING" || typeStr == "VARCHAR" || typeStr == "VARCHAR(2147483647)") {
+            auto str =
+                reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
+                    batch->Get(i))
+                    ->GetValue(rowId);
             // The bytes are UTF-8. Widening them BYTE-WISE into a u32string
             // (the previous std::u32string(it, it) construction) turns a
             // multi-byte sequence into one code point per byte: 0xC3 0xA9
@@ -371,16 +364,14 @@ RowData* ProcTimeUnboundedPrecedingFunction::materialiseRow(omnistream::VectorBa
             row->setString(i, new BinaryStringData(u32Str));
         } else {
             delete row;
-            throw std::runtime_error(
-                "ProcTimeUnboundedPrecedingFunction: unsupported input column type: " + typeStr);
+            throw std::runtime_error("ProcTimeUnboundedPrecedingFunction: unsupported input column type: " + typeStr);
         }
     }
     row->setRowKind(batch->getRowKind(rowId));
     return row;
 }
 
-void ProcTimeUnboundedPrecedingFunction::processElement(
-    RowData* input, Context* ctx, TimestampedCollector* out)
+void ProcTimeUnboundedPrecedingFunction::processElement(RowData* input, Context* ctx, TimestampedCollector* out)
 {
     // Single-row entry point (unit tests). The production path is processBatch.
     // Copy the input row so the collected rows are always owned by us.
