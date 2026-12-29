@@ -18,6 +18,7 @@
 #include "OmniOperatorJIT/core/test/util/test_util.h"
 #include <cstdlib>
 #include <ctime>
+#include <limits>
 
 using json = nlohmann::json;
 
@@ -25,6 +26,35 @@ const std::unordered_map<std::string, DeliveryGuarantee> deliveryGuaranteeMap = 
     {"EXACTLY_ONCE", DeliveryGuarantee::EXACTLY_ONCE},
     {"NONE", DeliveryGuarantee::NONE},
     {"AT_LEAST_ONCE", DeliveryGuarantee::AT_LEAST_ONCE}};
+
+TEST(KafkaSinkTest, SerializeDoubleWithJavaExponentFormat)
+{
+    std::vector<std::string> inputFields = {"c_double_a"};
+    std::vector<std::string> inputTypes = {"DOUBLE"};
+    DynamicKafkaRecordSerializationSchema serializer(inputFields, inputTypes);
+
+    omnistream::VectorBatch input(5);
+    auto values = new omniruntime::vec::Vector<double>(5);
+    values->SetValue(0, 123.45);
+    values->SetValue(1, std::numeric_limits<double>::lowest());
+    values->SetValue(2, std::numeric_limits<double>::max());
+    values->SetNull(3);
+    values->SetValue(4, 0.0);
+    input.Append(values);
+
+    const char* expected[] = {
+        R"({"c_double_a":123.45})",
+        R"({"c_double_a":-1.7976931348623157E308})",
+        R"({"c_double_a":1.7976931348623157E308})",
+        R"({"c_double_a":null})",
+        R"({"c_double_a":0.0})"};
+    for (int row = 0; row < input.GetRowCount(); ++row) {
+        auto record = serializer.Serialize(&input, row);
+        std::string serialized(record.value, record.valueLen);
+        std::free(record.value);
+        EXPECT_EQ(serialized, expected[row]) << "row " << row;
+    }
+}
 
 TEST(KafkaSinkTest, SerializeDecimal64And128AsExactJsonNumbers)
 {
