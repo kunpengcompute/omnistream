@@ -22,7 +22,7 @@ public:
                 throw std::invalid_argument("TemporalSort sort field out of range");
             auto type = LogicalType::flinkTypeToOmniTypeId(types[field]);
             using namespace omniruntime::type;
-            if (type != OMNI_INT && type != OMNI_LONG && type != OMNI_VARCHAR &&
+            if (type != OMNI_INT && type != OMNI_DATE32 && type != OMNI_LONG && type != OMNI_VARCHAR &&
                 type != OMNI_TIMESTAMP_WITHOUT_TIME_ZONE && type != OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE &&
                 type != OMNI_TIMESTAMP)
                 throw std::invalid_argument("Unsupported TemporalSort secondary type: " + types[field]);
@@ -45,7 +45,7 @@ public:
             int cmp = 0;
             if (types_[i] == OMNI_VARCHAR) {
                 cmp = left->getStringView(field).compare(right->getStringView(field));
-            } else if (types_[i] == OMNI_INT) {
+            } else if (types_[i] == OMNI_INT || types_[i] == OMNI_DATE32) {
                 auto l = *left->getInt(field), r = *right->getInt(field);
                 cmp = (l > r) - (l < r);
             } else {
