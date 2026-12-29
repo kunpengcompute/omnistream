@@ -281,11 +281,13 @@ std::string rowsBoundedTwoAggOverDescription(
 
 // Note: custom AGG delimiters — the default R"(...)" would terminate early
 // because the JSON payload itself contains the )" sequence ("SUM($1)","...").
-// MAX/MIN stay in the operator whitelist but the bounded-window retract
-// semantics of Java MaxWithRetractAggFunction are NOT implemented
-// (MinMaxFunction::retract is a no-op) and MinMax-retract coverage has no
-// development plan, so there is deliberately no test here (2025-11 call).
+// 2026-12-29 SIT OverAggregate_009: the bounded-window MAX/MIN retract
+// semantics are implemented now (keyed value->count multiset in
+// MinMaxFunction, the Java MaxWithRetractAggFunction shape) - functional
+// coverage lives in the RowTimeRowsBoundedPrecedingFunctionTest suite; the
+// proc-time variants share the same MinMaxFunction path.
 const char* SUM_PRICE = R"AGG({"argIndexes":[1],"name":"SUM($1)","filterArg":-1})AGG";
+const char* MAX_PRICE = R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG";
 const char* COUNT_STAR = R"AGG({"argIndexes":[],"name":"COUNT(*)","filterArg":-1})AGG";
 const char* SUM_BIDDER = R"AGG({"argIndexes":[0],"name":"SUM($0)","filterArg":-1})AGG";
 
@@ -373,6 +375,24 @@ TEST(ProcTimeRowsBoundedPrecedingFunctionTest, WindowSizeTwoFillsThenSlides)
         EXPECT_EQ(h.longAt(i, 2, 0), expected[i]);
         EXPECT_EQ(h.longAt(i, 0, 0), 7);
         EXPECT_EQ(h.longAt(i, 1, 0), price[i]);
+    }
+}
+
+// 2026-12-29 SIT OverAggregate_009: MAX on the bounded ROWS window - the
+// keyed value->count multiset in MinMaxFunction lets the eviction of the
+// current max (row 3) rescan for the second-largest value.
+TEST(ProcTimeRowsBoundedPrecedingFunctionTest, WindowSizeTwoMaxRecoversAfterEviction)
+{
+    RowsBoundedOverTestHarness h(rowsBoundedOverDescription({0}, 2, MAX_PRICE), "HashMapStateBackend", 2);
+    h.feed({7, 5});
+    h.feed({7, 1});
+    h.feed({7, 3});
+    h.feed({7, 2});
+
+    ASSERT_EQ(h.batchCount(), 4);
+    const int64_t expected[] = {5, 5, 3, 3};
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(h.longAt(i, 2, 0), expected[i]);
     }
 }
 

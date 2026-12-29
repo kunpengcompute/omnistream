@@ -21,6 +21,7 @@
 #include "runtime/generated/function/MinMaxFunction.h"
 #include "runtime/generated/function/SumFunction.h"
 #include "table/runtime/generated/GeneratedAggsHandleFunctionMinMax.h"
+#include "runtime/dataview/PerKeyStateDataViewStore.h"
 #include "core/typeutils/LongSerializer.h"
 #include "table/typeutils/BinaryRowDataListSerializer.h"
 #include "table/typeutils/RowDataSerializer.h"
@@ -158,21 +159,36 @@ void ProcTimeRowsBoundedPrecedingFunction::parseDescription(const nlohmann::json
         if (aggType == "NONE") {
             throw std::runtime_error("ProcTimeRowsBoundedPrecedingFunction: unsupported aggregate: " + name);
         }
-        // 2026-11-25 review: MinMaxFunction::retract is a no-op, but this
-        // bounded window retracts evicted rows -- the accumulator would
-        // silently keep a stale max/min after eviction. MaxWithRetract/
-        // MinWithRetract semantics have no development plan (2025-11
-        // decision), so the bounded variant rejects MAX/MIN loudly AT
-        // CONSTRUCTION (this runs in the ctor, unlike initAggFunctions
-        // which first runs in open()) and the planner /
-        // ValidateOverAggOPStrategy whitelists keep such queries on the Java
-        // path. ProcTimeUnboundedPrecedingFunction KEEPS them: it never
-        // retracts.
+        // 2026-12-29 SIT OverAggregate_009: MAX/MIN are supported on the
+        // bounded frames now - MinMaxFunction keeps a keyed value->count
+        // multiset (the Flink MaxWithRetract/MinWithRetract MapView shape)
+        // so retract() recomputes the extreme after eviction. The multiset is
+        // long-keyed, so MAX/MIN stay limited to the numeric orderable
+        // argument types; anything else still fails loudly here (this runs
+        // in the ctor, unlike initAggFunctions which first runs in open()).
         if (aggType == "MAX" || aggType == "MIN") {
-            throw std::runtime_error(
-                "ProcTimeRowsBoundedPrecedingFunction: MAX/MIN are not supported on the bounded ROWS window "
-                "(MinMaxFunction::retract is unimplemented; the query should stay on the Java path): " +
-                name);
+            if (!aggCall.contains("argIndexes") || !aggCall["argIndexes"].is_array() ||
+                aggCall["argIndexes"].size() != 1) {
+                throw std::runtime_error(
+                    "ProcTimeRowsBoundedPrecedingFunction: MAX/MIN require exactly one argument: " + name);
+            }
+            const int argIndex = aggCall["argIndexes"][0].get<int>();
+            if (argIndex < 0 || argIndex >= static_cast<int>(inputTypes.size())) {
+                throw std::runtime_error(
+                    "ProcTimeRowsBoundedPrecedingFunction: MAX/MIN argument index out of range: " + name);
+            }
+            const DataTypeId argTypeId = LogicalType::flinkTypeToOmniTypeId(inputTypes[argIndex]);
+            switch (argTypeId) {
+                case DataTypeId::OMNI_INT:
+                case DataTypeId::OMNI_LONG:
+                case DataTypeId::OMNI_TIMESTAMP:
+                    break;
+                default:
+                    throw std::runtime_error(
+                        "ProcTimeRowsBoundedPrecedingFunction: MAX/MIN on the bounded ROWS window require an "
+                        "INT/BIGINT/TIMESTAMP argument (the retract multiset is long-keyed): " +
+                        name);
+            }
         }
     }
 }
@@ -231,12 +247,23 @@ void ProcTimeRowsBoundedPrecedingFunction::initAggFunctions(int& accStartingInde
         AggsHandleFunction* function = nullptr;
         if (meta.aggType == "COUNT") {
             function = new CountFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
+        } else if (meta.aggType == "MAX") {
+            // 2026-12-29 SIT OverAggregate_009: pass the per-call index and
+            // wire the keyed value->count multiset the retract path rescan
+            // needs (Flink's MaxWithRetract/MinWithRetract shape; the acc row
+            // keeps the plain 1-slot layout).
+            auto* minMaxFunction = new MinMaxFunction(
+                meta.aggIndex, meta.aggDataType, -1, -1, MAX_FUNC, meta.filterIndex, meta.aggFuncIndex);
+            minMaxFunction->open(
+                new PerKeyStateDataViewStore(dynamic_cast<StreamingRuntimeContext<RowData*>*>(getRuntimeContext())));
+            function = minMaxFunction;
+        } else if (meta.aggType == "MIN") {
+            auto* minMaxFunction = new MinMaxFunction(
+                meta.aggIndex, meta.aggDataType, -1, -1, MIN_FUNC, meta.filterIndex, meta.aggFuncIndex);
+            minMaxFunction->open(
+                new PerKeyStateDataViewStore(dynamic_cast<StreamingRuntimeContext<RowData*>*>(getRuntimeContext())));
+            function = minMaxFunction;
         } else if (meta.aggType == "SUM") {
-            // MAX/MIN never reach open(): parseDescription's whitelist loop
-            // (constructor time) already rejected them for the bounded
-            // window -- MinMaxFunction::retract is a no-op. If a new agg type
-            // ever slips past parseDescription, the else branch below still
-            // fails loudly instead of mis-executing.
             function = new SumFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
         } else {
             throw std::runtime_error(

@@ -445,12 +445,11 @@ std::string rangeBoundedDoubleOverDescription(
 
 // Note: custom AGG delimiters — the default R"(...)" would terminate early
 // because the JSON payload itself contains the )" sequence ("SUM($1)","...").
-// 2025-11 decision (reaffirmed by the 2026-11-25 review): MinMax RETRACT has
-// no development plan — MaxWithRetract/MinWithRetract semantics stay
-// unwritten and untested. The operator therefore REJECTS MAX/MIN at
-// construction (MinMaxRejectedOnBoundedWindow pins the guard; the planner
-// and ValidateOverAggOPStrategy keep such queries on the Java path). No
-// MinMax-retract semantics tests exist here, by decision.
+// 2026-12-29 SIT OverAggregate_009: MinMax retract is implemented now
+// (keyed value->count multiset, the MaxWithRetract/MinWithRetract shape),
+// so MAX/MIN construct on numeric arguments (BoundedMaxNumericArgConstructs
+// / BoundedMaxVarCharArgThrows pin the guard; the multiset is long-keyed so
+// non-numeric arguments stay rejected).
 const char* SUM_PRICE = R"AGG({"argIndexes":[1],"name":"SUM($1)","filterArg":-1})AGG";
 const char* COUNT_STAR = R"AGG({"argIndexes":[],"name":"COUNT(*)","filterArg":-1})AGG";
 const char* SUM_BIDDER = R"AGG({"argIndexes":[0],"name":"SUM($0)","filterArg":-1})AGG";
@@ -796,18 +795,28 @@ TEST(ProcTimeRangeBoundedPrecedingFunctionTest, ProcessBatchMultiKeyVectorizedEn
     EXPECT_EQ(h.rowKindAt(1, 0), RowKind::INSERT);
 }
 
-// 2026-11-25 review: MinMaxFunction::retract is a no-op, so this bounded
-// window (which retracts evicted buckets) would silently keep a stale
-// max/min after eviction. MaxWithRetract/MinWithRetract semantics have no
-// development plan (2025-11 decision), so the operator rejects MAX/MIN at
-// construction — defense in depth below the planner / ValidateOverAggOPStrategy
-// gates that keep such queries on the Java path.
-// ProcTimeUnboundedPrecedingFunction keeps MAX/MIN: it never retracts.
-TEST(ProcTimeRangeBoundedPrecedingFunctionTest, MinMaxRejectedOnBoundedWindow)
+// 2026-12-29 SIT OverAggregate_009: MAX/MIN are supported on the bounded
+// frames now (keyed value->count multiset in MinMaxFunction, the Flink
+// MaxWithRetract/MinWithRetract shape) - a numeric MAX must construct.
+// ProcTimeUnboundedPrecedingFunction keeps MAX/MIN as before: it never
+// retracts.
+TEST(ProcTimeRangeBoundedPrecedingFunctionTest, BoundedMaxNumericArgConstructs)
 {
     const char* maxCall = R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG";
     const nlohmann::json full = nlohmann::json::parse(rangeBoundedOverDescription({0}, 1000, maxCall));
     const nlohmann::json config = full["operators"][0]["description"];
+    EXPECT_NO_THROW(ProcTimeRangeBoundedPrecedingFunction func(0L, config));
+}
+
+// Defense in depth: MAX/MIN are limited to the numeric orderable argument
+// types on the bounded frames (the retract multiset is long-keyed) - a
+// VARCHAR argument must still fail construction.
+TEST(ProcTimeRangeBoundedPrecedingFunctionTest, BoundedMaxVarCharArgThrows)
+{
+    const nlohmann::json full = nlohmann::json::parse(rangeBoundedOverDescription({0}, 1000, SUM_PRICE));
+    nlohmann::json config = full["operators"][0]["description"];
+    config["aggInfoList"]["aggregateCalls"] = nlohmann::json::array({nlohmann::json::parse(R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG")});
+    config["inputTypes"] = nlohmann::json::array({"BIGINT", "VARCHAR(2147483647)"});
     EXPECT_THROW(
         ProcTimeRangeBoundedPrecedingFunction func(0L, config), std::runtime_error);
 }

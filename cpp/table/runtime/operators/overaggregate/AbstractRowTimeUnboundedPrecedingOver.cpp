@@ -605,15 +605,20 @@ RowData* AbstractRowTimeUnboundedPrecedingOver::materialiseRow(omnistream::Vecto
             }
             case DataTypeId::OMNI_CHAR:
             case DataTypeId::OMNI_VARCHAR: {
-                auto str = reinterpret_cast<
+                std::string_view str = reinterpret_cast<
                     omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
                     batch->Get(i))
                               ->GetValue(rowId);
-                auto u32Str = std::make_unique<std::u32string>(str.begin(), str.end());
-                // setString copies the bytes into the row's own segments and
-                // takes no ownership of the wrapper, so it must be a plain
-                // stack object (a bare `new` here would leak: nobody frees it).
-                BinaryStringData strData(u32Str.get());
+                // 2026-12-28 SIT over007 coredump fix: the old code wrapped a
+                // unique_ptr-owned std::u32string in a stack BinaryStringData,
+                // but ~LazyBinaryFormat deletes `object` -- the unique_ptr
+                // then freed the same string again (double free -> SIGSEGV in
+                // free(), taking down the whole taskexecutor). The
+                // string_view overload instead wraps the batch's own UTF-8
+                // bytes non-owning: no double free and no extra allocation;
+                // it also stops the u32string path from re-encoding every
+                // UTF-8 byte as its own code point (non-ASCII was mangled).
+                BinaryStringData strData(str);
                 row->setString(i, &strData);
                 break;
             }

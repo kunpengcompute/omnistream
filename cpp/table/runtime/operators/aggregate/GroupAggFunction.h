@@ -97,7 +97,23 @@ public:
     void FillRowIndices(
         omnistream::VectorBatch* input,
         std::unordered_map<RowData*, std::vector<RowInfo>>& keyToRowIndices,
+        std::vector<RowData*>& orderedKeys,
         int rowCount);
+    // 2026-12-29 SIT limit_022/029 fix: Flink's GroupAggFunction processes
+    // elements ONE BY ONE, so a batch holding several rows of the same key
+    // emits one changelog message per row (+I for the first, then -U/+U
+    // pairs) and keys surface in first-appearance order. The old batch path
+    // folded each key to a single final-value message and walked the
+    // unordered_map bucket order, so downstream rank/limit operators saw a
+    // different (and wrong) arrival order. ProcessRowsInBatch restores the
+    // per-row semantics for one key's rows (kept in arrival order).
+    void ProcessRowsInBatch(
+        omnistream::VectorBatch* input,
+        std::vector<RowInfo>& groupedRows,
+        RowData* currentKey,
+        std::vector<RowData*>& resultKeys,
+        std::vector<RowData*>& resultValues,
+        std::vector<RowKind>& resultRowKinds);
     bool EndAssemble(bool isEqual);
     void UpdateAccumulatorsInRocksDB(std::unordered_map<RowData*, RowData*>& pendingUpdates);
 

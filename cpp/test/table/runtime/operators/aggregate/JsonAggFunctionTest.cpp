@@ -121,9 +121,12 @@ TEST(JsonAggFunctionTest, ObjectAggSingleGroupVarcharValues)
 
     keyedOp->processBatch(new StreamRecord(vbatch));
     auto* resultBatch = reinterpret_cast<omnistream::VectorBatch*>(output->getVectorBatch());
-    ASSERT_EQ(resultBatch->GetRowCount(), 1);
+    // 2026-12-29 per-row changelog fix: every row emits its own message now
+    // (single group: one +I, the rest +U), so the batch has n rows and the
+    // FINAL accumulated JSON sits in the LAST row.
+    ASSERT_EQ(resultBatch->GetRowCount(), n);
     EXPECT_EQ(resultBatch->GetValueAt<int64_t>(0, 0), 100L);
-    EXPECT_EQ(readVarchar(resultBatch, 1, 0), R"({"a":"x","b":"y","c":"z"})");
+    EXPECT_EQ(readVarchar(resultBatch, 1, n - 1), R"({"a":"x","b":"y","c":"z"})");
 }
 
 // JSON_ARRAYAGG: single group, three items -> JSON array in insertion order.
@@ -163,9 +166,10 @@ TEST(JsonAggFunctionTest, ArrayAggSingleGroupVarcharItems)
 
     keyedOp->processBatch(new StreamRecord(vbatch));
     auto* resultBatch = reinterpret_cast<omnistream::VectorBatch*>(output->getVectorBatch());
-    ASSERT_EQ(resultBatch->GetRowCount(), 1);
+    // 2026-12-29 per-row changelog fix: see ObjectAggSingleGroupVarcharValues.
+    ASSERT_EQ(resultBatch->GetRowCount(), n);
     EXPECT_EQ(resultBatch->GetValueAt<int64_t>(0, 0), 7L);
-    EXPECT_EQ(readVarchar(resultBatch, 1, 0), R"(["a","b","c"])");
+    EXPECT_EQ(readVarchar(resultBatch, 1, n - 1), R"(["a","b","c"])");
 }
 
 // JSON_OBJECTAGG FILTER (WHERE ...): skip false/NULL filter rows; also skip a filtered-out null key
@@ -214,9 +218,10 @@ TEST(JsonAggFunctionTest, ObjectAggFilterWhereSkipsRows)
 
     keyedOp->processBatch(new StreamRecord(vbatch));
     auto* resultBatch = reinterpret_cast<omnistream::VectorBatch*>(output->getVectorBatch());
-    ASSERT_EQ(resultBatch->GetRowCount(), 1);
+    // 2026-12-29 per-row changelog fix: see ObjectAggSingleGroupVarcharValues.
+    ASSERT_EQ(resultBatch->GetRowCount(), n);
     EXPECT_EQ(resultBatch->GetValueAt<int64_t>(0, 0), 100L);
-    EXPECT_EQ(readVarchar(resultBatch, 1, 0), R"({"a":"x","c":"z"})");
+    EXPECT_EQ(readVarchar(resultBatch, 1, n - 1), R"({"a":"x","c":"z"})");
 }
 
 // JSON_ARRAYAGG FILTER (WHERE ...): keep true rows, drop false/NULL filter rows, preserve insertion order.
@@ -258,7 +263,8 @@ TEST(JsonAggFunctionTest, ArrayAggFilterWhereSkipsRows)
 
     keyedOp->processBatch(new StreamRecord(vbatch));
     auto* resultBatch = reinterpret_cast<omnistream::VectorBatch*>(output->getVectorBatch());
-    ASSERT_EQ(resultBatch->GetRowCount(), 1);
+    // 2026-12-29 per-row changelog fix: see ObjectAggSingleGroupVarcharValues.
+    ASSERT_EQ(resultBatch->GetRowCount(), n);
     EXPECT_EQ(resultBatch->GetValueAt<int64_t>(0, 0), 7L);
-    EXPECT_EQ(readVarchar(resultBatch, 1, 0), R"(["a","c"])");
+    EXPECT_EQ(readVarchar(resultBatch, 1, n - 1), R"(["a","c"])");
 }
