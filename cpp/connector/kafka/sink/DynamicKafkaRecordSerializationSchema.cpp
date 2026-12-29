@@ -68,8 +68,9 @@ bool IsJsonDecimalNumber(const std::string& value)
 } // namespace
 
 DynamicKafkaRecordSerializationSchema::DynamicKafkaRecordSerializationSchema(
-    std::vector<std::string>& inputFields, std::vector<std::string>& inputTypes)
-    : inputFields_(inputFields),
+    std::vector<std::string>& inputFields, std::vector<std::string>& inputTypes, bool debeziumJsonMode)
+    : debeziumJsonMode_(debeziumJsonMode),
+      inputFields_(inputFields),
       inputTypes_(inputTypes)
 {
     std::regex pattern(R"(DECIMAL(?:64|128)?\s*\((\d+)\s*,\s*(\d+)\))");
@@ -178,6 +179,14 @@ std::string DynamicKafkaRecordSerializationSchema::dumpJsonWithExactDecimals() c
     return jsonStr;
 }
 
+std::string DynamicKafkaRecordSerializationSchema::wrapDebeziumJson(const std::string& rowJson, RowKind kind) const
+{
+    if (kind == RowKind::UPDATE_BEFORE || kind == RowKind::DELETE) {
+        return "{\"before\":" + rowJson + ",\"after\":null,\"op\":\"d\"}";
+    }
+    return "{\"before\":null,\"after\":" + rowJson + ",\"op\":\"c\"}";
+}
+
 DynamicKafkaRecordSerializationSchema::DynamicKafkaRecordSerializationSchema(const nlohmann::json& description)
     : keyProjection(description.at("keyProjection").get<std::vector<int>>()),
       valueProjection(description.at("valueProjection").get<std::vector<int>>()),
@@ -274,16 +283,24 @@ KeyValueByteContainer DynamicKafkaRecordSerializationSchema::Serialize(RowData* 
 {
     j.clear();
     RowToJson(consumedRow);
-    std::string jsonStr = j.dump();
-    return {nullptr, jsonStr.data()};
+    std::string rowJson = j.dump();
+    if (debeziumJsonMode_) {
+        std::string jsonStr = wrapDebeziumJson(rowJson, consumedRow->getRowKind());
+        return {nullptr, jsonStr};
+    }
+    return {nullptr, rowJson};
 }
 
 KeyValueByteContainer DynamicKafkaRecordSerializationSchema::Serialize(omnistream::VectorBatch* input, int rowIndex)
 {
     j.clear();
     RowToJson(input, rowIndex);
-    std::string jsonStr = dumpJsonWithExactDecimals();
-    return {nullptr, jsonStr.data()};
+    std::string rowJson = dumpJsonWithExactDecimals();
+    if (debeziumJsonMode_) {
+        std::string jsonStr = wrapDebeziumJson(rowJson, input->getRowKind(rowIndex));
+        return {nullptr, jsonStr};
+    }
+    return {nullptr, rowJson};
 }
 
 KeyValueByteContainer DynamicKafkaRecordSerializationSchema::Serialize(String* element)

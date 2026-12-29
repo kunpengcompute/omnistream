@@ -33,7 +33,10 @@ public:
 
     DynamicKafkaRecordSerializationSchema() {};
 
-    DynamicKafkaRecordSerializationSchema(std::vector<std::string>& inputFields, std::vector<std::string>& inputTypes);
+    DynamicKafkaRecordSerializationSchema(
+        std::vector<std::string>& inputFields,
+        std::vector<std::string>& inputTypes,
+        bool debeziumJsonMode = false);
     explicit DynamicKafkaRecordSerializationSchema(const nlohmann::json& description);
 
     struct UpsertRecord {
@@ -51,6 +54,8 @@ public:
 
 private:
     std::string dumpJsonWithExactDecimals() const;
+    std::string wrapDebeziumJson(const std::string& rowJson, RowKind kind) const;
+    bool debeziumJsonMode_ = false;
     std::vector<FieldGetter> keyFieldGetters_;
     std::vector<FieldGetter> valueFieldGetters_;
     bool hasMetadata_;

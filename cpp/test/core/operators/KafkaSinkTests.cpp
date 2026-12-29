@@ -119,6 +119,41 @@ TEST(KafkaSinkTest, SerializeDecimalWithoutInsignificantTrailingZeros)
 //     return result;
 // }
 
+TEST(KafkaSinkTest, SerializeDebeziumJsonEnvelopeByRowKind)
+{
+    std::vector<std::string> inputFields = {"c_int_a", "c_bigint_a", "c_int_b"};
+    std::vector<std::string> inputTypes = {"INTEGER", "BIGINT", "INTEGER"};
+    DynamicKafkaRecordSerializationSchema serializer(inputFields, inputTypes, true);
+
+    omnistream::VectorBatch input(1);
+    auto* intA = new omniruntime::vec::Vector<int32_t>(1, omniruntime::type::OMNI_INT);
+    intA->SetValue(0, 1);
+    input.Append(intA);
+    auto* bigintA = new omniruntime::vec::Vector<int64_t>(1, omniruntime::type::OMNI_LONG);
+    bigintA->SetValue(0, 10);
+    input.Append(bigintA);
+    auto* intB = new omniruntime::vec::Vector<int32_t>(1, omniruntime::type::OMNI_INT);
+    intB->SetValue(0, 1);
+    input.Append(intB);
+
+    auto serialize = [&](RowKind kind) {
+        input.setRowKind(0, kind);
+        auto record = serializer.Serialize(&input, 0);
+        std::string serialized(record.value, record.valueLen);
+        std::free(record.value);
+        return serialized;
+    };
+
+    const std::string insertJson =
+        R"({"before":null,"after":{"c_int_a":1,"c_bigint_a":10,"c_int_b":1},"op":"c"})";
+    const std::string deleteJson =
+        R"({"before":{"c_int_a":1,"c_bigint_a":10,"c_int_b":1},"after":null,"op":"d"})";
+    EXPECT_EQ(serialize(RowKind::INSERT), insertJson);
+    EXPECT_EQ(serialize(RowKind::UPDATE_AFTER), insertJson);
+    EXPECT_EQ(serialize(RowKind::UPDATE_BEFORE), deleteJson);
+    EXPECT_EQ(serialize(RowKind::DELETE), deleteJson);
+}
+
 TEST(KafkaSinkTest, DISABLED_StringDataSink)
 {
     std::string jsonString = R"({
