@@ -204,7 +204,8 @@ TEST(AppendOnlyTopNMetadataTest, SharedOutputPreservesEachRowsTimestamp)
     for (const std::string backend : {"HashMapStateBackend", "EmbeddedRocksDBStateBackend"}) {
         SCOPED_TRACE(backend);
         BoundaryOutput output;
-        auto* op = omnistream::openAppendOnlyTopN(omnistream::makeRankConfig(true, true, 2), &output, true, backend, true);
+        auto* op =
+            omnistream::openAppendOnlyTopN(omnistream::makeRankConfig(true, true, 2), &output, true, backend, true);
         auto* batch = omnistream::makeLongBatch({0, 0}, {20, 30}, {1, 2});
         batch->setTimestamp(0, 1000);
         batch->setTimestamp(1, 2000);
@@ -255,9 +256,59 @@ TEST(AppendOnlyTopNMetadataTest, InvalidConfigurationIsRejected)
     auto invalid = omnistream::makeRankConfig(true, true, 3);
     invalid.erase("partitionKey");
     EXPECT_THROW(AppendOnlyTopNFunction<RowData*> function(invalid), std::exception);
-    auto ascending = omnistream::makeRankConfig(true, true, 3);
-    ascending["sortAscendingOrders"] = {true};
-    EXPECT_THROW(AppendOnlyTopNFunction<RowData*> function(ascending), std::exception);
+    auto missingDirection = omnistream::makeRankConfig(true, true, 3);
+    missingDirection["sortAscendingOrders"] = nlohmann::json::array();
+    EXPECT_THROW(AppendOnlyTopNFunction<RowData*> function(missingDirection), std::exception);
+}
+
+TEST(AppendOnlyTopNFunctionTest, AscendingEvictsLargestAcrossBatches)
+{
+    for (const std::string backend : {"HashMapStateBackend", "EmbeddedRocksDBStateBackend"}) {
+        for (bool cached : {false, true}) {
+            SCOPED_TRACE(backend + (cached ? " cached" : " uncached"));
+            auto config = omnistream::makeRankConfig(true, true, 3);
+            config["sortAscendingOrders"] = {true};
+            BoundaryOutput output;
+            auto* op = omnistream::openAppendOnlyTopN(config, &output, cached, backend, cached);
+            op->processBatch(new StreamRecord(omnistream::makeLongBatch({0, 0, 0}, {30, 10, 20}, {3, 1, 2})));
+            ASSERT_EQ(output.rows.size(), 3u);
+            EXPECT_EQ(std::get<2>(output.rows[0]), 10);
+            EXPECT_EQ(std::get<2>(output.rows[1]), 20);
+            EXPECT_EQ(std::get<2>(output.rows[2]), 30);
+
+            output.rows.clear();
+            op->processBatch(new StreamRecord(omnistream::makeLongBatch({0, 0}, {40, 15}, {4, 5})));
+            ASSERT_EQ(output.rows.size(), 4u);
+            EXPECT_EQ(std::get<2>(output.rows[0]), 30);
+            EXPECT_EQ(std::get<2>(output.rows[1]), 15);
+            EXPECT_EQ(std::get<4>(output.rows[1]), 2);
+            EXPECT_EQ(std::get<2>(output.rows[3]), 20);
+            EXPECT_EQ(std::get<4>(output.rows[3]), 3);
+            op->close();
+            delete op;
+        }
+    }
+}
+
+TEST(AppendOnlyTopNFunctionTest, AscendingKeepsTiesStableAndHonorsNullOrder)
+{
+    for (bool nullsLast : {false, true}) {
+        auto config = omnistream::makeRankConfig(true, true, 3);
+        config["sortAscendingOrders"] = {true};
+        config["sortNullsIsLast"] = {nullsLast};
+        BoundaryOutput output;
+        auto* op = omnistream::openAppendOnlyTopN(config, &output);
+        auto* batch = omnistream::makeLongBatch({0, 0, 0, 0}, {10, 0, 10, 10}, {1, 2, 3, 4});
+        batch->Get(1)->SetNull(1);
+        op->processBatch(new StreamRecord(batch));
+        ASSERT_EQ(output.rows.size(), 3u);
+        EXPECT_EQ(std::get<1>(output.rows[0]), !nullsLast);
+        EXPECT_EQ(std::get<3>(output.rows[0]), nullsLast ? 1 : 2);
+        EXPECT_EQ(std::get<3>(output.rows[1]), nullsLast ? 3 : 1);
+        EXPECT_EQ(std::get<3>(output.rows[2]), nullsLast ? 4 : 3);
+        op->close();
+        delete op;
+    }
 }
 
 namespace {
