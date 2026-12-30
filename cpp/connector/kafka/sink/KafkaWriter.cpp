@@ -46,7 +46,8 @@ KafkaWriter::KafkaWriter(
         } else {
             inputFields = description["inputFields"].get<std::vector<std::string>>();
             inputTypes = description["inputTypes"].get<std::vector<std::string>>();
-            recordSerializer = new DynamicKafkaRecordSerializationSchema(inputFields, inputTypes);
+            bool debeziumJsonMode = description.value("format", std::string()) == "debezium-json";
+            recordSerializer = new DynamicKafkaRecordSerializationSchema(inputFields, inputTypes, debeziumJsonMode);
         }
     }
 
