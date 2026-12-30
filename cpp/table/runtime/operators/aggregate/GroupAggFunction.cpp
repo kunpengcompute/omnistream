@@ -524,19 +524,40 @@ void GroupAggFunction::processBatch(
 
     GroupedRowsByKey keyToRowIndices;
     keyToRowIndices.reserve(keyToRowIndices.size());
-    // Keys in first-appearance order: walking the unordered_map directly
-    // emits groups in bucket order, which downstream rank/limit operators
-    // observe as a different arrival order than Flink's row order.
-    std::vector<RowData*> orderedKeys;
     LOG("getEntireRow rowCount :" << rowCount);
-    FillRowIndices(input, keyToRowIndices, orderedKeys, rowCount);
+    FillRowIndices(input, keyToRowIndices, rowCount);
 
     std::vector<RowData*> resultKeys;
     std::vector<RowData*> resultValues;
     std::vector<RowKind> resultRowKinds;
-    for (RowData* currentKey : orderedKeys) {
+    for (auto& pair : keyToRowIndices) {
+        bool isEqual = true;
+        RowData* currentKey = pair.first;
+        auto& groupedRows = pair.second;
         ctx.setCurrentKey(currentKey);
-        ProcessRowsInBatch(input, keyToRowIndices[currentKey], currentKey, resultKeys, resultValues, resultRowKinds);
+
+        RowData* accumulators = accState->value();
+        bool firstRow = accumulators == nullptr;
+        if (firstRow && !FirstRowAccumulate(groupedRows, accumulators)) {
+            continue;
+        }
+
+        for (auto& func : functions) {
+            func->setAccumulators(accumulators);
+            func->setCurrentGroupKey(currentKey);
+            func->setBackend(backend);
+        }
+
+        if (!groupedRows.empty()) {
+            processBatchColumnar(input, groupedRows, accumulators);
+        } else {
+            // No rows left for this key after retract filtering.
+            if (firstRow) {
+                continue;
+            }
+        }
+        LOG("functions loop aggregateCallsCount end");
+        AssembleResultForBatch(accumulators, isEqual, firstRow, currentKey, resultKeys, resultValues, resultRowKinds);
     }
 
     if (backend == 2) {
@@ -561,85 +582,12 @@ void GroupAggFunction::processBatch(
         delete keyRowsPair.first;
     }
     keyToRowIndices.clear();
-    orderedKeys.clear();
 
     resultKeys.clear();
     // delete the result RowData copied from reUseNewAggValue and reUsePreAggValue
     deleteRowData(resultValues);
     resultRowKinds.clear();
     LOG("GroupAggFunction processBatch end");
-}
-
-void GroupAggFunction::ProcessRowsInBatch(
-    omnistream::VectorBatch* input,
-    std::vector<RowInfo>& groupedRows,
-    RowData* currentKey,
-    std::vector<RowData*>& resultKeys,
-    std::vector<RowData*>& resultValues,
-    std::vector<RowKind>& resultRowKinds)
-{
-    RowData* accumulators = accState->value();
-    bool firstRow = accumulators == nullptr;
-    std::vector<int> singleRowIndex;
-    for (const RowInfo& info : groupedRows) {
-        if (firstRow) {
-            // A retract against an empty group cannot withdraw anything; the
-            // state stays absent (Flink drops the message silently).
-            if (RowDataUtil::isRetractMsg(info.rowKind)) {
-                continue;
-            }
-            accumulators = BinaryRowData::createBinaryRowDataWithMem(accumulatorArity);
-            for (auto* func : functions) {
-                func->createAccumulators(static_cast<BinaryRowData*>(accumulators));
-            }
-        }
-        for (auto* func : functions) {
-            func->setAccumulators(accumulators);
-            func->setCurrentGroupKey(currentKey);
-            func->setBackend(backend);
-        }
-        // previous aggregate result
-        for (auto* func : functions) {
-            if (func->hasAggOutput()) {
-                func->getValue(reUsePrevAggValue);
-            }
-        }
-        // one changelog message per row, exactly like processElement
-        singleRowIndex.assign(1, info.rowIndex);
-        for (auto* func : functions) {
-            if (RowDataUtil::isAccumulateMsg(info.rowKind)) {
-                func->accumulate(input, singleRowIndex);
-            } else {
-                func->retract(input, singleRowIndex);
-            }
-            if (func->hasAggOutput()) {
-                func->getValue(reUseNewAggValue);
-            }
-            func->getAccumulators(static_cast<BinaryRowData*>(accumulators));
-        }
-
-        const bool zeroed = recordCounter->recordCountIsZero(accumulators);
-        AssembleResultForBatch(accumulators, true, firstRow, currentKey, resultKeys, resultValues, resultRowKinds);
-        if (zeroed) {
-            // The group dropped back to zero records: AssembleResultForBatch
-            // cleared accState (the heap backend frees the stored row). The
-            // next row of this key starts a fresh group, and a pending rocks
-            // write-back must not resurrect the zeroed accumulators.
-            if (backend == 2) {
-                auto pit = pendingUpdates.find(currentKey);
-                if (pit != pendingUpdates.end()) {
-                    delete pit->second;
-                    pendingUpdates.erase(pit);
-                } else {
-                    // No write-back was queued this batch: the fresh rocks
-                    // value() copy is ours alone and nothing else owns it.
-                    delete accumulators;
-                }
-            }
-            accumulators = nullptr;
-        }
-        firstRow = zeroed;
-    }
 }
 
 void GroupAggFunction::finish(
@@ -876,8 +824,7 @@ void GroupAggFunction::AssembleResultForBatch(
 }
 
 void GroupAggFunction::FillRowIndices(
-    omnistream::VectorBatch* input, std::unordered_map<RowData*, std::vector<RowInfo>>& keyToRowIndices,
-    std::vector<RowData*>& orderedKeys, int rowCount)
+    omnistream::VectorBatch* input, std::unordered_map<RowData*, std::vector<RowInfo>>& keyToRowIndices, int rowCount)
 {
     for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
         auto key = groupByKeySelector->getKey(input, rowIndex);
@@ -888,9 +835,6 @@ void GroupAggFunction::FillRowIndices(
             delete key;
         } else {
             keyToRowIndices[key] = {RowInfo{rowIndex, rowKind}};
-            // first appearance of this key: remember the position for the
-            // ordered walk (the map itself iterates in bucket order)
-            orderedKeys.push_back(key);
         }
     }
 }

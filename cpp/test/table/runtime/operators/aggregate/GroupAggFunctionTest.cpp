@@ -1090,9 +1090,7 @@ TEST(GroupAggFunctionTest, VectorBatch_Q17Agg)
     omnistream::VectorBatch* resultBatch = reinterpret_cast<omnistream::VectorBatch*>(output->getVectorBatch());
     int rowCount = resultBatch->GetRowCount();
     int colCount = resultBatch->GetVectorCount();
-    // 2026-12-29 per-row changelog fix: 6 keys x (first row +I, following rows
-    // -U/+U pairs) = 6 + 8 = 14 messages, keys in first-appearance order.
-    EXPECT_EQ(rowCount, 14);
+    EXPECT_EQ(rowCount, 6);
     EXPECT_EQ(colCount, 10);
     std::vector types = {
         "BIGINT", "VARCHAR", "BIGINT", "BIGINT", "BIGINT", "BIGINT", "BIGINT", "BIGINT", "BIGINT", "BIGINT"};
@@ -1137,9 +1135,7 @@ TEST(GroupAggFunctionTest, VectorBatch_Q17Agg)
     omnistream::VectorBatch* resultBatch2 = reinterpret_cast<omnistream::VectorBatch*>(output->getVectorBatch());
     int rowCount2 = resultBatch2->GetRowCount();
     int colCount2 = resultBatch2->GetVectorCount();
-    // 2026-12-29 per-row changelog fix: every row is now an update pair
-    // (no first-row +I on the second batch) = 10 rows x 2 = 20 messages.
-    EXPECT_EQ(rowCount2, 20);
+    EXPECT_EQ(rowCount2, 12);
     EXPECT_EQ(colCount2, 10);
     std::cout << "========================print result round 2============================" << std::endl;
     for (int i = 0; i < rowCount2; i++) {
@@ -1290,7 +1286,7 @@ TEST(GroupAggFunctionTest, VectorBatch_OneKeyMaxAggTest)
     // print VectorBatch
     int rowCount = resultBatch->GetRowCount();
     int colCount = resultBatch->GetVectorCount();
-    EXPECT_EQ(rowCount, 4); // 2026-12-29 per-row changelog: key 2 row 2 adds a +U
+    EXPECT_EQ(rowCount, 3);
     EXPECT_EQ(colCount, 2);
     std::cout << "=========== print result1 ==========" << std::endl;
     for (int i = 0; i < rowCount; i++) {
@@ -1421,7 +1417,7 @@ TEST(GroupAggFunctionTest, VectorBatch_OneKeyAvgAggTest)
     // print VectorBatch
     int rowCount = resultBatch->GetRowCount();
     int colCount = resultBatch->GetVectorCount();
-    EXPECT_EQ(rowCount, 5); // 2026-12-29 per-row changelog: keys 2 and 3 add a +U each
+    EXPECT_EQ(rowCount, 3);
     EXPECT_EQ(colCount, 2);
     std::cout << "=========== print result1 ==========" << std::endl;
     for (int i = 0; i < rowCount; i++) {
@@ -1458,7 +1454,7 @@ TEST(GroupAggFunctionTest, VectorBatch_OneKeyAvgAggTest)
     // print VectorBatch
     int rowCount2 = resultBatch2->GetRowCount();
     int colCount2 = resultBatch2->GetVectorCount();
-    EXPECT_EQ(rowCount2, 5); // 2026-12-29 per-row changelog: key 2 updates twice
+    EXPECT_EQ(rowCount2, 4);
     EXPECT_EQ(colCount2, 2);
     std::cout << "=========== print result2 ==========" << std::endl;
     for (int i = 0; i < rowCount2; i++) {
@@ -1568,7 +1564,7 @@ TEST(GroupAggFunctionTest, VectorBatch_MultiKeyVarcharAvgAggTest)
     omnistream::VectorBatch* resultBatch = reinterpret_cast<omnistream::VectorBatch*>(output->getVectorBatch());
     int rowCount = resultBatch->GetRowCount();
     int colCount = resultBatch->GetVectorCount();
-    EXPECT_EQ(rowCount, 12); // 2026-12-29 per-row changelog: 6 groups, extra rows emit updates (final values below unchanged)
+    EXPECT_EQ(rowCount, 6);
     EXPECT_EQ(colCount, 3);
 
     // Regression for setInt: the AVG output column (declared INTEGER) must be a real
