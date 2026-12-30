@@ -538,6 +538,10 @@ void VectorBatch::WriteToFileInternal(
                     }
                 }
                 auto result = TransformOnlyTime(vectorID, rowID, precision);
+                // Match LocalTime.toString() for file output only. Fractional times keep their seconds.
+                if (result.size() == 8 && result.compare(5, 3, ":00") == 0) {
+                    result.resize(5);
+                }
                 file << result;
             } else {
                 file << reinterpret_cast<omniruntime::vec::Vector<int64_t>*>(vectors[vectorID])->GetValue(rowID);

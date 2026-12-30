@@ -118,6 +118,25 @@ TEST(VectorBatchTest, TransformTimeWithTimeZoneTest)
     EXPECT_THROW(vectorBatch.TransformTimeWithTimeZone(0, 2, "Not/AZone"), std::exception);
 }
 
+TEST(VectorBatchTest, WriteTimeLikeFlinkLocalTime)
+{
+    constexpr int rowCount = 5;
+    int64_t values[rowCount] = {0, 7920000, 7921000, 7920001, 0};
+    omnistream::VectorBatch batch(rowCount);
+    batch.Append(omniruntime::TestUtil::CreateVector<int64_t>(rowCount, values));
+    batch.Get(0)->SetNull(4);
+
+    auto path = (std::filesystem::temp_directory_path() / (UUID::randomUUID().ToString() + ".txt")).string();
+    batch.writeToFile(path, std::ios::out, {}, {"TIME_WITHOUT_TIME_ZONE(3)"});
+    std::ifstream file(path);
+    const std::string output((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
+    std::filesystem::remove(path);
+    EXPECT_EQ(output, "+I,00:00\n+I,02:12\n+I,02:12:01\n+I,02:12:00.001\n+I,NULL\n");
+
+    EXPECT_EQ(batch.TransformOnlyTime(0, 1), "02:12:00");
+}
+
 TEST(VectorBatchTest, WriteIntervalsLikeFlinkPrint)
 {
     constexpr int rowCount = 6;
@@ -139,12 +158,14 @@ TEST(VectorBatchTest, WriteIntervalsLikeFlinkPrint)
     std::ifstream file(path);
     const std::string output((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     std::filesystem::remove(path);
-    EXPECT_EQ(output, "+I,P14M,PT240H\n"
-                      "+I,P0D,PT0S\n"
-                      "+I,P-5M,PT-1H-2M-3.004S\n"
-                      "+I,P5M,PT-0.001S\n"
-                      "+I,P1M,PT1M0.12S\n"
-                      "+I,NULL,PT-2562047788015H-12M-55.808S\n");
+    EXPECT_EQ(
+        output,
+        "+I,P14M,PT240H\n"
+        "+I,P0D,PT0S\n"
+        "+I,P-5M,PT-1H-2M-3.004S\n"
+        "+I,P5M,PT-0.001S\n"
+        "+I,P1M,PT1M0.12S\n"
+        "+I,NULL,PT-2562047788015H-12M-55.808S\n");
 }
 
 TEST(VectorBatchTest, DISABLED_NullValueTest)
@@ -193,8 +214,11 @@ TEST(VectorBatchTest, PreservesFlinkLogicalTypesAcrossNetwork)
     months->SetValue(0, -13);
     months->SetNull(1);
     batch.Append(months);
-    for (auto type : {OMNI_INTERVAL_DAY_TIME, OMNI_TIME_WITHOUT_TIME_ZONE, OMNI_TIMESTAMP_WITHOUT_TIME_ZONE,
-                      OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE}) {
+    for (auto type :
+         {OMNI_INTERVAL_DAY_TIME,
+          OMNI_TIME_WITHOUT_TIME_ZONE,
+          OMNI_TIMESTAMP_WITHOUT_TIME_ZONE,
+          OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE}) {
         auto* column = new omniruntime::vec::Vector<int64_t>(rowCount, type);
         column->SetValue(0, 45678);
         column->SetNull(1);
