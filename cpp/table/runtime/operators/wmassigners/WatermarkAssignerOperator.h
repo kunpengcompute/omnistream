@@ -62,7 +62,7 @@ public:
 
     std::string getTypeName() override;
     void processWatermarkStatus(WatermarkStatus* watermarkStatus) override;
-    void setSplitWaterMark(bool doSplitWaterMark);
+    void setSplitWaterMark(bool doSplitWaterMark, int64_t watermarkInterval = 200);
     void processBatchSimple(StreamRecord* element);
     void processBatchWatermark(StreamRecord* element);
 

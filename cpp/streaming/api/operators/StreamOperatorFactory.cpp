@@ -268,8 +268,7 @@ void configureSavepoint(
 
 bool IsProcTimeIntervalJoin(const nlohmann::json& description)
 {
-    return description.is_object() && description.contains("operator") &&
-           description["operator"].is_string() &&
+    return description.is_object() && description.contains("operator") && description["operator"].is_string() &&
            description["operator"].get<std::string>() == "ProcTimeIntervalJoin";
 }
 
@@ -610,8 +609,7 @@ StreamOperator* StreamOperatorFactory::createOperatorAndCollector(
         op->setFlinkSavepointUnsupported("RowTimeIntervalJoin savepoints are unsupported");
         LOG("Operator RowTimeIntervalJoinOperator address " + std::to_string(reinterpret_cast<long>(op)));
         return static_cast<TwoInputStreamOperator*>(op);
-    } else if (uniqueName == OPERATOR_NAME_KEYED_CO_PROCESS &&
-               IsProcTimeIntervalJoin(opConfig.getDescription())) {
+    } else if (uniqueName == OPERATOR_NAME_KEYED_CO_PROCESS && IsProcTimeIntervalJoin(opConfig.getDescription())) {
         // Flink uses the runtime KeyedCoProcessOperator for processing-time interval joins. The
         // native dispatcher therefore has to identify the proc-time join from the description
         // marker and route it to the shared interval-join implementation.
@@ -878,7 +876,8 @@ StreamOperator* StreamOperatorFactory::CreateWatermarkAssignerOp(
         opDescriptionJSON.value("idleTimeout", int64_t{0}),
         processingTimeService);
     bool splitWaterMark = task->env()->taskConfiguration().GetSplitWatermark();
-    watermarkAssignerOperator->setSplitWaterMark(splitWaterMark);
+    watermarkAssignerOperator->setSplitWaterMark(
+        splitWaterMark, task->env()->jobConfiguration().getAutoWatermarkInterval());
     INFO_RELEASE("should do splitWaterMark : " << splitWaterMark);
     // SP-INTEROP: WatermarkAssigner 为无 managed state 的辅助节点，设 OmniIsCompatible。
     watermarkAssignerOperator->setFlinkSavepointAdaptor(FlinkSavepointAdaptorType::OmniIsCompatible);
@@ -1030,8 +1029,7 @@ StreamOperator* StreamOperatorFactory::CreateKeyedProcessOp(
         // is drained in onTimer (needs the timer service wired in
         // KeyedProcessOperator, which this branch's operator relies on).
         LOG("ProcTimeRangeBoundedPrecedingFunction description: " << opConfig.getDescription());
-        ProcTimeRangeBoundedPrecedingFunction* func =
-            new ProcTimeRangeBoundedPrecedingFunction(0l, opDescriptionJSON);
+        ProcTimeRangeBoundedPrecedingFunction* func = new ProcTimeRangeBoundedPrecedingFunction(0l, opDescriptionJSON);
         auto* op = new KeyedProcessOperator(func, chainOutput, opDescriptionJSON);
         // Same wiring as the two branches above. This variant is
         // timer-driven by design (processElement only buffers, onTimer
@@ -1355,8 +1353,8 @@ StreamOperator* StreamOperatorFactory::CreateProcTimeIntervalJoinOp(
     auto* op = new ProcTimeIntervalJoinOperator<std::shared_ptr<RowData>>(opDescriptionJSON, chainOutput);
     // Processing-time interval join needs the task's processing clock before initializeState().
     // The DataStream/legacy path may pass a null task, so fall back to a standalone clock.
-    op->setProcessingTimeService(task != nullptr ? task->createProcessingTimeService()
-                                                 : new SystemProcessingTimeService());
+    op->setProcessingTimeService(
+        task != nullptr ? task->createProcessingTimeService() : new SystemProcessingTimeService());
     op->setup(std::move(task));
     op->setDescription(opDescriptionJSON);
     // The interval-join cache value has no restore branch in HeapRestoreKVState yet, so a
