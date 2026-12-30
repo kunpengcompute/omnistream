@@ -1522,9 +1522,11 @@ std::string MultiKeyVarcharAvgConfigStr = R"delimiter({
         "id":"org.apache.flink.streaming.api.operators.KeyedProcessOperator"
         })delimiter";
 
-TEST(GroupAggFunctionTest, VectorBatch_MultiKeyVarcharAvgAggTest)
+static void checkMultiKeyStringAvg(const std::string& firstKeyType)
 {
     nlohmann::json parsedJson = nlohmann::json::parse(MultiKeyVarcharAvgConfigStr);
+    parsedJson["description"]["inputTypes"][0] = firstKeyType;
+    parsedJson["description"]["outputTypes"][0] = firstKeyType;
     OperatorConfig opConfig(
         parsedJson["id"],
         parsedJson["name"],
@@ -1575,10 +1577,12 @@ TEST(GroupAggFunctionTest, VectorBatch_MultiKeyVarcharAvgAggTest)
 
     std::unordered_map<std::string, int32_t> actual;
     for (int i = 0; i < rowCount; i++) {
-        auto nameVec = reinterpret_cast<omniruntime::vec::Vector<
-            omniruntime::vec::LargeStringContainer<std::string_view>>*>(resultBatch->Get(0));
-        auto idVec = reinterpret_cast<omniruntime::vec::Vector<
-            omniruntime::vec::LargeStringContainer<std::string_view>>*>(resultBatch->Get(1));
+        auto nameVec =
+            reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
+                resultBatch->Get(0));
+        auto idVec =
+            reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
+                resultBatch->Get(1));
         std::string name(nameVec->GetValue(i));
         std::string id(idVec->GetValue(i));
         actual[name + "," + id] = resultBatch->GetValueAt<int32_t>(2, i);
@@ -1591,6 +1595,16 @@ TEST(GroupAggFunctionTest, VectorBatch_MultiKeyVarcharAvgAggTest)
     EXPECT_EQ(actual["cat_b,q1"], 3); // (4+2)/2 = 3
     EXPECT_EQ(actual["cat_b,q2"], 2);
     EXPECT_EQ(actual["cat_c,r1"], 1);
+}
+
+TEST(GroupAggFunctionTest, VectorBatch_MultiKeyVarcharAvgAggTest)
+{
+    checkMultiKeyStringAvg("VARCHAR(2147483647)");
+}
+
+TEST(GroupAggFunctionTest, VectorBatch_MultiKeyCharVarcharAvgAggTest)
+{
+    checkMultiKeyStringAvg("CHAR");
 }
 
 omnistream::VectorBatch* newVectorBatchForQ17WithSize(int batchSize = 10000)

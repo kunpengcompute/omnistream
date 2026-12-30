@@ -684,6 +684,7 @@ omnistream::VectorBatch* GroupAggFunction::createOutputBatch(
                 setInt(outputBatch, numRows, colIndex - offset, vec);
                 break;
             }
+            case DataTypeId::OMNI_CHAR:
             case DataTypeId::OMNI_VARCHAR: {
                 setString(outputBatch, numRows, colIndex - offset, vec);
                 break;
