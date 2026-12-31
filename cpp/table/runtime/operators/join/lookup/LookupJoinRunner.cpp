@@ -59,4 +59,5 @@ LookupJoinRunner::LookupJoinRunner(nlohmann::json description, Collector* innerC
 void LookupJoinRunner::close()
 {
     delete fetcher;
+    fetcher = nullptr;
 }

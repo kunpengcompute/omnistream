@@ -49,6 +49,11 @@ public:
         collector = new TimestampedCollector(this->output, true);
     }
 
+    void close() override
+    {
+        AbstractUdfStreamOperator<FlatMapFunction<F>, K>::close();
+    }
+
     void processElement(StreamRecord* record) override
     {
         collector->setTimestamp(record);

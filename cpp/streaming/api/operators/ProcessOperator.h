@@ -74,6 +74,11 @@ public:
         context = new ContextImpl(this->userFunction, this->getProcessingTimeService(), this);
     }
 
+    void close() override
+    {
+        AbstractUdfStreamOperator<ProcessFunction<IN, OUT>, OUT>::close();
+    }
+
     void processElement(StreamRecord* element) override
     {
         collector->setTimestamp(element);
