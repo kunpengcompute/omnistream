@@ -13,6 +13,7 @@
 #include "core/include/BinaryJson.h"
 #include "DynamicKafkaRecordSerializationSchema.h"
 #include "data/vectorbatch/VectorBatch.h"
+#include "formats/csv/JavaFloatingFormat.h"
 #include "table/types/logical/LogicalType.h"
 #include "OmniOperatorJIT/core/src/type/Conversions.h"
 #include "OmniOperatorJIT/core/src/type/TimestampConversion.h"
@@ -158,6 +159,11 @@ std::string DynamicKafkaRecordSerializationSchema::dumpJsonWithExactDecimals() c
         jsonStr += ':';
 
         const auto& value = j.at(inputFields_[i]);
+        // Emit Jackson's Double.toString spelling as a JSON number. Keep dump() for non-finite values.
+        if (value.is_number_float() && std::isfinite(value.get<double>())) {
+            jsonStr += omnistream::csv::JavaFloatingFormat::formatDouble(value.get<double>());
+            continue;
+        }
         if (!IsDecimalType(inputTypes_[i]) || value.is_null()) {
             jsonStr += value.dump();
             continue;

@@ -13,6 +13,7 @@
 #include "DynamicKafkaDeserializationSchema.h"
 
 #include <algorithm>
+#include "table/data/util/VectorBatchUtil.h"
 #include "table/types/logical/LogicalType.h"
 
 namespace {
@@ -35,6 +36,7 @@ void project(
 
 DynamicKafkaDeserializationSchema::DynamicKafkaDeserializationSchema(const nlohmann::json& description)
     : rowDeserializer(description),
+      ignoreValueParseErrors(description.value("ignoreParseErrors", false)),
       keyProjection(description.at("keyProjection").get<std::vector<int>>()),
       valueProjection(description.at("valueProjection").get<std::vector<int>>()),
       keyNames(description.at("keyFieldNames").get<std::vector<std::string>>()),
@@ -43,6 +45,10 @@ DynamicKafkaDeserializationSchema::DynamicKafkaDeserializationSchema(const nlohm
     for (const auto& type : description.at("outputTypes")) {
         const auto& name = type.get_ref<const std::string&>();
         types.push_back(LogicalType::flinkTypeToOmniTypeId(name));
+    }
+    valueColumns.resize(types.size());
+    for (int column : valueProjection) {
+        valueColumns.at(column) = true;
     }
 }
 
@@ -62,6 +68,10 @@ void DynamicKafkaDeserializationSchema::deserialize(std::vector<RdKafka::Message
     }
     std::unique_ptr<omnistream::VectorBatch> batch(omnistream::VectorBatch::CreateVectorBatch(records.size(), types));
     std::vector<const nlohmann::json*> fields(types.size());
+    std::vector<int32_t> keptRows;
+    if (ignoreValueParseErrors) {
+        keptRows.reserve(records.size());
+    }
     for (size_t row = 0; row < records.size(); ++row) {
         const auto* record = records[row];
         auto key = nlohmann::json::parse(*record->key());
@@ -71,14 +81,39 @@ void DynamicKafkaDeserializationSchema::deserialize(std::vector<RdKafka::Message
         project(key, keyProjection, keyNames, fields);
         if (!tombstone) {
             auto* bytes = static_cast<const char*>(record->payload());
-            value = nlohmann::json::parse(std::string_view(bytes, record->len()));
+            value = nlohmann::json::parse(std::string_view(bytes, record->len()), nullptr, !ignoreValueParseErrors);
+            if (ignoreValueParseErrors) {
+                // Flink decodes keys strictly, even when the value overwrites a key column or is skipped.
+                for (int column : keyProjection) {
+                    if ((!value.is_object() || valueColumns[column]) && fields[column] && !fields[column]->is_null()) {
+                        rowDeserializer.setColValue(row, column, batch.get(), fields[column]);
+                    }
+                }
+                // Only a null Kafka payload represents DELETE, never a malformed value or JSON null.
+                if (!value.is_object()) {
+                    continue;
+                }
+            }
             project(value, valueProjection, valueNames, fields);
         }
         for (size_t column = 0; column < types.size(); ++column) {
-            rowDeserializer.setColValue(row, column, batch.get(), fields[column]);
+            if (ignoreValueParseErrors && !tombstone && valueColumns[column]) {
+                rowDeserializer.setValueField(row, column, *batch, fields[column]);
+            } else {
+                rowDeserializer.setColValue(row, column, batch.get(), fields[column]);
+            }
         }
         batch->setTimestamp(row, record->timestamp().timestamp);
         batch->setRowKind(row, tombstone ? RowKind::DELETE : RowKind::INSERT);
+        if (ignoreValueParseErrors) {
+            keptRows.push_back(static_cast<int32_t>(row));
+        }
+    }
+    if (ignoreValueParseErrors && keptRows.size() != records.size()) {
+        if (keptRows.empty()) {
+            return;
+        }
+        batch.reset(omnistream::VectorBatchUtil::buildNewVectorBatchByRowIds(batch.get(), keptRows));
     }
     out->collect(batch.release());
 }

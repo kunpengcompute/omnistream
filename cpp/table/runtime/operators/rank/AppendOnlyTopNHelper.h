@@ -163,7 +163,8 @@ struct AppendOnlyTopNHelper {
     }
 
     // 判断候选排序值是否严格优于另一个排序值。
-    static bool strictlyBetter(bool nullsLast, bool candNull, int64_t cand, bool otherNull, int64_t other)
+    static bool strictlyBetter(
+        bool ascending, bool nullsLast, bool candNull, int64_t cand, bool otherNull, int64_t other)
     {
         if (candNull && otherNull) {
             return false;
@@ -174,7 +175,7 @@ struct AppendOnlyTopNHelper {
         if (otherNull) {
             return nullsLast;
         }
-        return cand > other;
+        return ascending ? cand < other : cand > other;
     }
 
     // 返回当前单排序字段的 null 排序方向。
@@ -237,8 +238,8 @@ struct AppendOnlyTopNHelper {
         for (int64_t g = 0; g < static_cast<int64_t>(active.loadedGroups.size()); ++g) {
             const auto& group = active.loadedGroups[g];
             for (int64_t i = 0; i < group.rowCount; ++i) {
-                active.rows.push_back({group.sortNull, group.sortValue, false, -1, g, i, nullptr, rank++, 0,
-                    group.sortKey});
+                active.rows.push_back(
+                    {group.sortNull, group.sortValue, false, -1, g, i, nullptr, rank++, 0, group.sortKey});
             }
         }
     }
@@ -450,7 +451,8 @@ private:
                 if (src->IsNull(outputs[i].batchRow)) {
                     vector->SetNull(i);
                 } else {
-                    vector->SetValue(i, omniruntime::vec::VectorHelper::GetValueFromVector<T>(src, outputs[i].batchRow));
+                    vector->SetValue(
+                        i, omniruntime::vec::VectorHelper::GetValueFromVector<T>(src, outputs[i].batchRow));
                 }
             } else if (outputs[i].stateRow->isNullAt(col)) {
                 vector->SetNull(i);
@@ -475,8 +477,9 @@ private:
                 if (src->IsNull(outputs[i].batchRow)) {
                     isNull = true;
                 } else {
-                    value = std::string(omniruntime::vec::VectorHelper::GetFlatValue<omniruntime::type::DataTypeId::OMNI_VARCHAR>(
-                        src, outputs[i].batchRow));
+                    value = std::string(
+                        omniruntime::vec::VectorHelper::GetFlatValue<omniruntime::type::DataTypeId::OMNI_VARCHAR>(
+                            src, outputs[i].batchRow));
                 }
             } else if (outputs[i].stateRow->isNullAt(col)) {
                 isNull = true;

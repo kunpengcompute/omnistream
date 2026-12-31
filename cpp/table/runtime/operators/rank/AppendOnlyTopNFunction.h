@@ -47,8 +47,8 @@ public:
         const nlohmann::json& rankConfig, bool metadataCache = true, bool batchWrites = true)
         : AbstractTopNFunction<K>(rankConfig),
           partitionKeySelector(this->partitionKeyTypeIds, this->partitionKeyIndices),
-          sortKeySelector(std::vector<int32_t>(this->sortKeyTypeIds.begin(), this->sortKeyTypeIds.end()),
-              this->sortKeyIndices),
+          sortKeySelector(
+              std::vector<int32_t>(this->sortKeyTypeIds.begin(), this->sortKeyTypeIds.end()), this->sortKeyIndices),
           sortKeyCmp(this->sortKeyTypeIds, this->sortOrder, this->sortNullsIsLast),
           sortLimit_(this->partitionKeyIndices.empty() && !this->sortKeyIndices.empty()),
           cacheRequested_(metadataCache),
@@ -57,12 +57,12 @@ public:
         // An empty sort key list is the streaming Limit shape (SortSpec.ANY):
         // every row ranks in arrival order within one constant group - all sort
         // comparisons degenerate to "equal" (FirstN semantics). The general
-        // shape supports a single BIGINT descending key only.
+        // shape supports a single BIGINT key in either direction.
         if (!sortLimit_ && this->sortKeyTypeIds.size() > 1) {
             NOT_IMPL_EXCEPTION;
         }
         if (!sortLimit_ && this->sortKeyTypeIds.size() == 1 &&
-            (this->sortKeyTypeIds[0] != OMNI_LONG || this->sortOrder[0])) {
+            (this->sortKeyTypeIds[0] != OMNI_LONG || this->sortOrder.size() != 1)) {
             NOT_IMPL_EXCEPTION;
         }
     }
@@ -221,11 +221,18 @@ private:
         return sortLimit_ ? item.sortKey->copy() : makeSortKey(item.sortNull, item.sortValue);
     }
 
-    bool strictlyBetter(const WorkItem& left, const WorkItem& right) const
+    // Use the same ordering for incoming rows and groups reloaded from state.
+    template <typename Entry>
+    bool strictlyBetter(const Entry& left, const Entry& right) const
     {
         return sortLimit_ ? sortKeyCmp(left.sortKey, right.sortKey)
-                          : Helper::strictlyBetter(Helper::nullsLast(this->sortNullsIsLast),
-                                left.sortNull, left.sortValue, right.sortNull, right.sortValue);
+                          : Helper::strictlyBetter(
+                                !this->sortOrder.empty() && this->sortOrder[0],
+                                Helper::nullsLast(this->sortNullsIsLast),
+                                left.sortNull,
+                                left.sortValue,
+                                right.sortNull,
+                                right.sortValue);
     }
 
     bool sameSortKey(const WorkItem& left, const WorkItem& right) const
@@ -239,7 +246,10 @@ private:
         if (!sortLimit_) {
             return Helper::findLoaded(active, item.sortNull, item.sortValue);
         }
-        auto group = std::lower_bound(active.loadedGroups.begin(), active.loadedGroups.end(), item.sortKey,
+        auto group = std::lower_bound(
+            active.loadedGroups.begin(),
+            active.loadedGroups.end(),
+            item.sortKey,
             [&](const LoadedGroup& candidate, RowData* key) { return sortKeyCmp(candidate.sortKey, key); });
         if (group != active.loadedGroups.end() && !sortKeyCmp(item.sortKey, group->sortKey)) {
             return &*group;
@@ -304,18 +314,18 @@ private:
         }
         std::stable_sort(
             active.loadedGroups.begin(), active.loadedGroups.end(), [&](const LoadedGroup& a, const LoadedGroup& b) {
-                if (sortLimit_) {
-                    return sortKeyCmp(a.sortKey, b.sortKey);
-                }
-                return Helper::strictlyBetter(
-                    Helper::nullsLast(this->sortNullsIsLast), a.sortNull, a.sortValue, b.sortNull, b.sortValue);
+                return strictlyBetter(a, b);
             });
         Helper::fillFromGroups(active, this->rankEnd);
     }
 
     // 将当前输入行按排序规则纳入该分区的 TopN 候选集。
-    void considerRow(omnistream::VectorBatch* batch, int row, PartitionWork& active,
-        std::vector<AppendOnlyTopNOutputRow>& outputs, TimestampedCollector& out)
+    void considerRow(
+        omnistream::VectorBatch* batch,
+        int row,
+        PartitionWork& active,
+        std::vector<AppendOnlyTopNOutputRow>& outputs,
+        TimestampedCollector& out)
     {
         WorkItem item;
         item.fromBatch = true;
@@ -337,8 +347,10 @@ private:
         }
         auto pos = active.rows.begin();
         if (sortLimit_) {
-            pos = std::upper_bound(active.rows.begin(), active.rows.end(), item,
-                [&](const WorkItem& a, const WorkItem& b) { return strictlyBetter(a, b); });
+            pos = std::upper_bound(
+                active.rows.begin(), active.rows.end(), item, [&](const WorkItem& a, const WorkItem& b) {
+                    return strictlyBetter(a, b);
+                });
         } else {
             while (pos != active.rows.end() && !strictlyBetter(item, *pos)) {
                 ++pos;
@@ -360,9 +372,14 @@ private:
 
     // Only the output policy differs for global SortLimit. State groups and
     // old-row resolution are shared with partitioned Rank.
-    void emitSortLimitChanges(omnistream::VectorBatch* batch, PartitionWork& active,
-        typename std::vector<WorkItem>::const_iterator pos, WorkItem incoming, bool full,
-        std::vector<AppendOnlyTopNOutputRow>& outputs, TimestampedCollector& out)
+    void emitSortLimitChanges(
+        omnistream::VectorBatch* batch,
+        PartitionWork& active,
+        typename std::vector<WorkItem>::const_iterator pos,
+        WorkItem incoming,
+        bool full,
+        std::vector<AppendOnlyTopNOutputRow>& outputs,
+        TimestampedCollector& out)
     {
         const int64_t timestamp = incoming.timestamp;
         auto emit = [&](WorkItem row, int64_t rank, RowKind kind) {
@@ -370,7 +387,8 @@ private:
             row.timestamp = timestamp;
             OutputHelper::appendEmit(outputs, batch, row, rank, kind);
             if (outputs.size() == MAX_OUTPUT_BATCH_ROWS) {
-                this->collectOutputBatch(out, OutputHelper::build(outputs, *this->inputRowType, this->outputRankNumber));
+                this->collectOutputBatch(
+                    out, OutputHelper::build(outputs, *this->inputRowType, this->outputRankNumber));
                 outputs.clear();
             }
         };

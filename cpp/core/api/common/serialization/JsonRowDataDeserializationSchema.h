@@ -242,6 +242,8 @@ public:
         }
     }
 
+    void setValueField(int row, int column, omnistream::VectorBatch& batch, const nlohmann::json* field);
+
     bool isEndOfStream(const void* nextElement) override
     {
         return false;

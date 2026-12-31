@@ -148,22 +148,30 @@ std::unique_ptr<omnistream::VectorBatch> JsonRowDataDeserializationSchema::deser
             if (field == record.end() && failOnMissingField) {
                 throw std::runtime_error("Missing JSON field '" + fieldNames[column] + "'");
             }
-            if (field == record.end() || field->is_null()) {
-                batch->Get(column)->SetNull(row);
-                continue;
-            }
-            try {
-                setColValue(static_cast<int>(row), static_cast<int>(column), *batch, *field);
-            } catch (const nlohmann::json::exception& error) {
-                handleFieldError(row, column, *batch, error);
-            } catch (const std::invalid_argument& error) {
-                handleFieldError(row, column, *batch, error);
-            } catch (const std::runtime_error& error) {
-                handleFieldError(row, column, *batch, error);
-            }
+            setValueField(row, column, *batch, field == record.end() ? nullptr : &*field);
         }
     }
     return batch;
+}
+
+void JsonRowDataDeserializationSchema::setValueField(
+    int row, int column, omnistream::VectorBatch& batch, const nlohmann::json* field)
+{
+    if (field == nullptr || field->is_null()) {
+        batch.Get(column)->SetNull(row);
+        return;
+    }
+    try {
+        setColValue(row, column, batch, *field);
+    } catch (const nlohmann::json::exception& error) {
+        handleFieldError(row, column, batch, error);
+    } catch (const std::invalid_argument& error) {
+        handleFieldError(row, column, batch, error);
+    } catch (const std::out_of_range& error) {
+        handleFieldError(row, column, batch, error);
+    } catch (const std::runtime_error& error) {
+        handleFieldError(row, column, batch, error);
+    }
 }
 
 void JsonRowDataDeserializationSchema::handleFieldError(
