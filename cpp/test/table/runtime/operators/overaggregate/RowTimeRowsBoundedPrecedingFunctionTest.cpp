@@ -256,6 +256,7 @@ std::string rowsBoundedRowTimeOverDescription(
 
 const char* SUM_PRICE = R"AGG({"argIndexes":[1],"name":"SUM($1)","filterArg":-1})AGG";
 const char* MAX_PRICE = R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG";
+const char* MIN_PRICE = R"AGG({"argIndexes":[1],"name":"MIN($1)","filterArg":-1})AGG";
 const char* COUNT_STAR = R"AGG({"argIndexes":[],"name":"COUNT(*)","filterArg":-1})AGG";
 
 } // namespace
@@ -539,13 +540,93 @@ TEST(RowTimeRowsBoundedPrecedingFunctionTest, MissingRowTimeIdxThrows)
         RowTimeRowsBoundedPrecedingFunction func(0L, config), std::runtime_error);
 }
 
-// Defense in depth (2026-11-25 upstream review): the bounded windows retract
-// evicted rows, and MinMaxFunction::retract is a no-op, so MAX/MIN must be
-// rejected at construction (the planner keeps such queries on the Java path).
-TEST(RowTimeRowsBoundedPrecedingFunctionTest, BoundedMaxMinThrows)
+// 2026-12-29 SIT OverAggregate_009: MAX/MIN are supported on the bounded
+// window now - MinMaxFunction keeps a keyed value->count multiset (the Flink
+// MaxWithRetract/MinWithRetract MapView shape) so retract() recomputes the
+// extreme after eviction. N=2 over 5,1,3,2: row 3's eviction of the current
+// max (5, its only copy) must rescan the multiset and recover 3 before the
+// new row is accumulated.
+TEST(RowTimeRowsBoundedPrecedingFunctionTest, BoundedMaxRecoversAfterEviction)
+{
+    RowTimeRowsBoundedOverTestHarness h(rowsBoundedRowTimeOverDescription({0}, 2, MAX_PRICE), "HashMapStateBackend", 3);
+    h.feed({7, 5, 100});
+    h.feed({7, 1, 200});
+    h.feed({7, 3, 300});
+    h.feed({7, 2, 400});
+    h.advanceWatermark(400);
+
+    ASSERT_EQ(h.batchCount(), 4);
+    const int64_t expected[] = {5, 5, 3, 3};
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(h.longAt(i, 3, 0), expected[i]);
+    }
+}
+
+// The multiset keeps a per-value COUNT: evicting one instance of the current
+// max must NOT trigger the rescan while another copy is still inside the
+// window (row 3), and only the eviction of the LAST copy (row 4) rescans.
+TEST(RowTimeRowsBoundedPrecedingFunctionTest, BoundedMaxDuplicateKeepsExtreme)
+{
+    RowTimeRowsBoundedOverTestHarness h(rowsBoundedRowTimeOverDescription({0}, 2, MAX_PRICE), "HashMapStateBackend", 3);
+    h.feed({7, 5, 100});
+    h.feed({7, 5, 200});
+    h.feed({7, 3, 300});
+    h.feed({7, 1, 400});
+    h.advanceWatermark(400);
+
+    ASSERT_EQ(h.batchCount(), 4);
+    const int64_t expected[] = {5, 5, 5, 3};
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(h.longAt(i, 3, 0), expected[i]);
+    }
+}
+
+// MIN is the symmetric operator of MAX: evicting the current min re-scans
+// for the new smallest value.
+TEST(RowTimeRowsBoundedPrecedingFunctionTest, BoundedMinSlides)
+{
+    RowTimeRowsBoundedOverTestHarness h(rowsBoundedRowTimeOverDescription({0}, 2, MIN_PRICE), "HashMapStateBackend", 3);
+    h.feed({7, 7, 100});
+    h.feed({7, 9, 200});
+    h.feed({7, 2, 300});
+    h.feed({7, 5, 400});
+    h.advanceWatermark(400);
+
+    ASSERT_EQ(h.batchCount(), 4);
+    const int64_t expected[] = {7, 7, 2, 2};
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(h.longAt(i, 3, 0), expected[i]);
+    }
+}
+
+// Same eviction-recovery data as BoundedMaxRecoversAfterEviction on the
+// RocksDB backend: the multiset put/get/remove and the post-eviction rescan
+// (entries cache cleared first) must behave identically.
+TEST(RowTimeRowsBoundedPrecedingFunctionTest, BoundedMaxRecoversAfterEvictionRocksDB)
+{
+    RowTimeRowsBoundedOverTestHarness h(
+        rowsBoundedRowTimeOverDescription({0}, 2, MAX_PRICE), "EmbeddedRocksDBStateBackend", 3);
+    h.feed({7, 5, 100});
+    h.feed({7, 1, 200});
+    h.feed({7, 3, 300});
+    h.feed({7, 2, 400});
+    h.advanceWatermark(400);
+
+    ASSERT_EQ(h.batchCount(), 4);
+    const int64_t expected[] = {5, 5, 3, 3};
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(h.longAt(i, 3, 0), expected[i]);
+    }
+}
+
+// Defense in depth: MAX/MIN are limited to the numeric orderable argument
+// types on the bounded frames (the retract multiset is long-keyed) - a
+// VARCHAR argument must still fail construction.
+TEST(RowTimeRowsBoundedPrecedingFunctionTest, BoundedMaxMinVarCharArgThrows)
 {
     const nlohmann::json full = nlohmann::json::parse(rowsBoundedRowTimeOverDescription({0}, 2, MAX_PRICE));
-    const nlohmann::json config = full["operators"][0]["description"];
+    nlohmann::json config = full["operators"][0]["description"];
+    config["inputTypes"] = nlohmann::json::array({"BIGINT", "VARCHAR(2147483647)", "TIMESTAMP_WITHOUT_TIME_ZONE(3)"});
     EXPECT_THROW(
         RowTimeRowsBoundedPrecedingFunction func(0L, config), std::runtime_error);
 }

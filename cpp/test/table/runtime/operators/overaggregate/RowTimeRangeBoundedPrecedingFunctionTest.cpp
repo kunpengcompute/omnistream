@@ -438,14 +438,37 @@ TEST(RowTimeRangeBoundedPrecedingFunctionTest, MissingRowTimeIdxThrows)
         RowTimeRangeBoundedPrecedingFunction func(0L, config), std::runtime_error);
 }
 
-// Defense in depth (2026-11-25 upstream review): the bounded windows retract
-// evicted buckets, and MinMaxFunction::retract is a no-op, so MAX/MIN must be
-// rejected at construction (the planner keeps such queries on the Java path).
-TEST(RowTimeRangeBoundedPrecedingFunctionTest, BoundedMaxMinThrows)
+// 2026-12-29 SIT OverAggregate_009: MAX/MIN are supported on the bounded
+// frames now - MinMaxFunction keeps a keyed value->count multiset so the
+// retract of an evicted bucket can rescan for the new extreme. Boundary
+// 1000ms over 5@1000, 1@1500, 3@2500: the timer(2500) drains the 1000
+// bucket, retracting the current max (its only copy) - the rescan must
+// recover before row 3 is accumulated.
+TEST(RowTimeRangeBoundedPrecedingFunctionTest, BoundedMaxRecoversAfterBucketEviction)
+{
+    const char* maxCall = R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG";
+    RowTimeRangeBoundedOverTestHarness h(
+        rangeBoundedRowTimeOverDescription({0}, 1000, maxCall), "HashMapStateBackend", 3);
+    h.feed({7, 5, 1000});
+    h.feed({7, 1, 1500});
+    h.feed({7, 3, 2500});
+    h.advanceWatermark(2500);
+
+    ASSERT_EQ(h.batchCount(), 3);
+    EXPECT_EQ(h.longAt(0, 3, 0), 5);
+    EXPECT_EQ(h.longAt(1, 3, 0), 5);
+    EXPECT_EQ(h.longAt(2, 3, 0), 3);
+}
+
+// Defense in depth: MAX/MIN are limited to the numeric orderable argument
+// types on the bounded frames (the retract multiset is long-keyed) - a
+// VARCHAR argument must still fail construction.
+TEST(RowTimeRangeBoundedPrecedingFunctionTest, BoundedMaxVarCharArgThrows)
 {
     const nlohmann::json full = nlohmann::json::parse(rangeBoundedRowTimeOverDescription({0}, 1000, SUM_PRICE));
     nlohmann::json config = full["operators"][0]["description"];
     config["aggInfoList"]["aggregateCalls"] = nlohmann::json::array({nlohmann::json::parse(R"AGG({"argIndexes":[1],"name":"MAX($1)","filterArg":-1})AGG")});
+    config["inputTypes"] = nlohmann::json::array({"BIGINT", "VARCHAR(2147483647)", "TIMESTAMP_WITHOUT_TIME_ZONE(3)"});
     EXPECT_THROW(
         RowTimeRangeBoundedPrecedingFunction func(0L, config), std::runtime_error);
 }

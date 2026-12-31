@@ -15,6 +15,8 @@
 #include <iostream>
 #include <common.h>
 #include "table/data/binary/BinaryRowData.h"
+#include "runtime/dataview/PerKeyStateDataViewStore.h"
+#include "core/typeutils/LongSerializer.h"
 
 void MinMaxFunction::accumulate(RowData* accInput)
 {
@@ -71,6 +73,13 @@ void MinMaxFunction::accumulateLong(RowData* accInput)
             valueIsNull = false;
         } else {
             valueIsNull = valueIsNull;
+        }
+        // 2026-12-29 SIT OverAggregate_009: multiset maintenance for the
+        // bounded-frame retract path (no-op when the store was never wired -
+        // unbounded frames / plain usages).
+        if (longMapView != nullptr) {
+            const auto cntOpt = longMapView->get(std::optional<long>{fieldValue});
+            longMapView->put(std::optional<long>{fieldValue}, cntOpt.value_or(0L) + 1L);
         }
     }
 }
@@ -155,6 +164,12 @@ void MinMaxFunction::accumulateLong(omniruntime::vec::BaseVector* columnData, in
             aggValue = fieldValue;
             valueIsNull = false;
         }
+        // 2026-12-29 SIT OverAggregate_009: multiset maintenance - see the
+        // RowData accumulateLong variant.
+        if (longMapView != nullptr) {
+            const auto cntOpt = longMapView->get(std::optional<long>{fieldValue});
+            longMapView->put(std::optional<long>{fieldValue}, cntOpt.value_or(0L) + 1L);
+        }
     }
 }
 
@@ -202,12 +217,114 @@ int MinMaxFunction::compareStrRowDataSimple(const std::string& leftStr, const st
     return leftStr.compare(rightStr);
 }
 
+// 2026-12-29 SIT OverAggregate_009: bounded over-agg frames retract evicted
+// rows; MAX/MIN now keep a keyed value->count multiset (the Flink
+// MaxWithRetract/MinWithRetract MapView shape) so the current extreme can be
+// recomputed once its last instance leaves the window. The old retract was a
+// silent no-op, which left a stale extreme after eviction - a store-less
+// MinMax must never be retracted, so that path now fails loudly.
 void MinMaxFunction::retract(RowData* retractInput)
 {
+    bool isFilter = true;
+    if (hasFilter) {
+        bool isFilterNull = retractInput->isNullAt(filterIndex);
+        isFilter = !isFilterNull && *(retractInput->getBool(filterIndex));
+    }
+    if (!isFilter) {
+        return;
+    }
+    bool isFieldNull = retractInput->isNullAt(aggIdx);
+    if (isFieldNull) {
+        // Null values never entered the multiset (MAX/MIN skip nulls, same as
+        // Flink's WithRetract variants): retracting one is a no-op.
+        return;
+    }
+    long fieldValue = 0;
+    switch (typeId) {
+        case DataTypeId::OMNI_INT: {
+            fieldValue = *retractInput->getInt(aggIdx);
+            break;
+        }
+        case DataTypeId::OMNI_TIMESTAMP:
+        case DataTypeId::OMNI_LONG: {
+            fieldValue = *retractInput->getLong(aggIdx);
+            break;
+        }
+        default: LOG("Data type is not supported."); throw std::runtime_error("Data type is not supported.");
+    }
+    retractLong(fieldValue);
 }
 
 void MinMaxFunction::retract(omnistream::VectorBatch* input, const std::vector<int>& indices)
 {
+    auto columnData = input->Get(aggIdx);
+    const bool hasFilterCol = hasFilter;
+    const auto filterData =
+        hasFilterCol ? reinterpret_cast<omniruntime::vec::Vector<bool>*>(input->Get(filterIndex)) : nullptr;
+    for (int rowIndex : indices) {
+        bool shouldDoRetract = true;
+        if (hasFilterCol) {
+            bool isFilterNull = filterData->IsNull(rowIndex);
+            shouldDoRetract = !isFilterNull && filterData->GetValue(rowIndex);
+        }
+        if (!shouldDoRetract) continue;
+        if (columnData->IsNull(rowIndex)) {
+            continue;
+        }
+        long fieldValue = 0;
+        switch (typeId) {
+            case DataTypeId::OMNI_INT: {
+                fieldValue = dynamic_cast<omniruntime::vec::Vector<int>*>(columnData)->GetValue(rowIndex);
+                break;
+            }
+            case DataTypeId::OMNI_TIMESTAMP:
+            case DataTypeId::OMNI_LONG: {
+                fieldValue = dynamic_cast<omniruntime::vec::Vector<long>*>(columnData)->GetValue(rowIndex);
+                break;
+            }
+            default: LOG("Data type is not supported."); throw std::runtime_error("Data type is not supported.");
+        }
+        retractLong(fieldValue);
+    }
+}
+
+void MinMaxFunction::retractLong(long fieldValue)
+{
+    if (longMapView == nullptr) {
+        LOG("MinMaxFunction::retract requires the keyed multiset state store.");
+        throw std::runtime_error(
+            "MinMaxFunction::retract called without a keyed multiset state store (open() was never wired)");
+    }
+    const auto cntOpt = longMapView->get(std::optional<long>{fieldValue});
+    const long cnt = cntOpt.value_or(0L);
+    if (cnt <= 1) {
+        longMapView->remove(std::optional<long>{fieldValue});
+    } else {
+        longMapView->put(std::optional<long>{fieldValue}, cnt - 1L);
+    }
+    // The current extreme just lost its last instance: rescan the multiset
+    // for the new extreme (Flink's MaxWithRetract does the same iteration).
+    if (cnt == 1 && !valueIsNull && fieldValue == aggValue) {
+        // RocksDB serves a cached entries() snapshot and the put()/remove()
+        // above did not invalidate it - clear it before the rescan (heap's
+        // clearEntriesCache is a no-op and entries() reads the live map).
+        longMapView->cleanup();
+        // Borrowed pointer (heap: the state's internal map, rocks: the cache
+        // slot) - never deleted here and only read during the scan.
+        auto* entries = longMapView->entries();
+        if (entries == nullptr || entries->empty()) {
+            valueIsNull = true;
+            aggValue = limit;
+        } else {
+            long best = aggOperator == MAX_FUNC ? std::numeric_limits<long>::min() : std::numeric_limits<long>::max();
+            for (const auto& entry : *entries) {
+                if (aggOperator == MAX_FUNC ? entry.first > best : entry.first < best) {
+                    best = entry.first;
+                }
+            }
+            aggValue = best;
+        }
+    }
 }
 
 void MinMaxFunction::merge(RowData* otherAcc)
@@ -241,6 +358,11 @@ void MinMaxFunction::resetAccumulators()
     aggValue = aggOperator == MAX_FUNC ? std::numeric_limits<long>::min() : std::numeric_limits<long>::max();
     stringAggValue = "";
     valueIsNull = true;
+    // Keep the acc row and the keyed multiset in sync: a cleared accumulator
+    // must not leave stale multiset entries for the next accumulate round.
+    if (longMapView != nullptr) {
+        longMapView->clear();
+    }
 }
 
 void MinMaxFunction::createAccumulators(BinaryRowData* accumulators)
@@ -315,6 +437,27 @@ void MinMaxFunction::getValue(BinaryRowData* newAggValue)
 void MinMaxFunction::open(StateDataViewStore* store)
 {
     this->store = store;
+    auto* perKeyViewStore = reinterpret_cast<PerKeyStateDataViewStore<RowData*>*>(store);
+    // 2026-12-29 SIT OverAggregate_009: wire the keyed value->count multiset
+    // used by retract(); only the bounded over-agg operators call this. The
+    // multiset is long-keyed (INT args are widened), so the numeric types are
+    // covered and everything else fails loudly instead of corrupting the acc.
+    switch (typeId) {
+        case DataTypeId::OMNI_INT:
+        case DataTypeId::OMNI_TIMESTAMP:
+        case DataTypeId::OMNI_LONG: {
+            longMapView = reinterpret_cast<KeyedStateMapViewWithKeysNullable<VoidNamespace, long, long>*>(
+                perKeyViewStore->getStateMapView<VoidNamespace, long, long>(
+                    "minmax_acc" + std::to_string(aggFuncIndex),
+                    true,
+                    new LongSerializer(),
+                    new LongSerializer()));
+            break;
+        }
+        default:
+            LOG("MinMaxFunction retract data type is not supported.");
+            throw std::runtime_error("MinMaxFunction retract data type is not supported.");
+    }
 }
 
 bool MinMaxFunction::equaliser(BinaryRowData* r1, BinaryRowData* r2)

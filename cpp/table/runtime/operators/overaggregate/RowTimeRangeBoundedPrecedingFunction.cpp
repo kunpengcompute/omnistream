@@ -18,6 +18,7 @@
 #include "runtime/generated/function/MinMaxFunction.h"
 #include "runtime/generated/function/SumFunction.h"
 #include "table/runtime/generated/GeneratedAggsHandleFunctionMinMax.h"
+#include "runtime/dataview/PerKeyStateDataViewStore.h"
 #include "core/typeutils/LongSerializer.h"
 #include "table/typeutils/BinaryRowDataListSerializer.h"
 #include "table/typeutils/RowDataSerializer.h"
@@ -166,18 +167,35 @@ void RowTimeRangeBoundedPrecedingFunction::parseDescription(const nlohmann::json
         if (aggType == "NONE") {
             throw std::runtime_error("RowTimeRangeBoundedPrecedingFunction: unsupported aggregate: " + name);
         }
-        // 2026-11-25 upstream review: MinMaxFunction::retract is a no-op, but
-        // this bounded window retracts evicted buckets -- the accumulator
-        // would silently keep a stale max/min after eviction (2025-11
-        // decision, no MinMax-retract development plan), so the bounded
-        // variants reject MAX/MIN loudly AT CONSTRUCTION, and the planner /
-        // ValidateOverAggOPStrategy whitelists keep such queries on the Java
-        // path. The unbounded variants KEEP them: they never retract.
+        // 2026-12-29 SIT OverAggregate_009: MAX/MIN are supported on the
+        // bounded frames now - MinMaxFunction keeps a keyed value->count
+        // multiset (the Flink MaxWithRetract/MinWithRetract MapView shape)
+        // so retract() recomputes the extreme after eviction. The multiset is
+        // long-keyed, so MAX/MIN stay limited to the numeric orderable
+        // argument types; anything else still fails loudly here.
         if (aggType == "MAX" || aggType == "MIN") {
-            throw std::runtime_error(
-                "RowTimeRangeBoundedPrecedingFunction: MAX/MIN are not supported on the bounded RANGE window "
-                "(MinMaxFunction::retract is unimplemented; the query should stay on the Java path): " +
-                name);
+            if (!aggCall.contains("argIndexes") || !aggCall["argIndexes"].is_array() ||
+                aggCall["argIndexes"].size() != 1) {
+                throw std::runtime_error(
+                    "RowTimeRangeBoundedPrecedingFunction: MAX/MIN require exactly one argument: " + name);
+            }
+            const int argIndex = aggCall["argIndexes"][0].get<int>();
+            if (argIndex < 0 || argIndex >= static_cast<int>(inputTypes.size())) {
+                throw std::runtime_error(
+                    "RowTimeRangeBoundedPrecedingFunction: MAX/MIN argument index out of range: " + name);
+            }
+            const DataTypeId argTypeId = LogicalType::flinkTypeToOmniTypeId(inputTypes[argIndex]);
+            switch (argTypeId) {
+                case DataTypeId::OMNI_INT:
+                case DataTypeId::OMNI_LONG:
+                case DataTypeId::OMNI_TIMESTAMP:
+                    break;
+                default:
+                    throw std::runtime_error(
+                        "RowTimeRangeBoundedPrecedingFunction: MAX/MIN on the bounded RANGE window require an "
+                        "INT/BIGINT/TIMESTAMP argument (the retract multiset is long-keyed): " +
+                        name);
+            }
         }
     }
 }
@@ -234,9 +252,21 @@ void RowTimeRangeBoundedPrecedingFunction::initAggFunctions(int& accStartingInde
         if (meta.aggType == "COUNT") {
             function = new CountFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
         } else if (meta.aggType == "MAX") {
-            function = new MinMaxFunction(meta.aggIndex, meta.aggDataType, -1, -1, MAX_FUNC, meta.filterIndex);
+            // 2026-12-29 SIT OverAggregate_009: pass the per-call index and
+            // wire the keyed value->count multiset the retract path rescan
+            // needs (Flink's MaxWithRetract/MinWithRetract shape; the acc row
+            // keeps the plain 1-slot layout).
+            auto* minMaxFunction = new MinMaxFunction(
+                meta.aggIndex, meta.aggDataType, -1, -1, MAX_FUNC, meta.filterIndex, meta.aggFuncIndex);
+            minMaxFunction->open(
+                new PerKeyStateDataViewStore(dynamic_cast<StreamingRuntimeContext<RowData*>*>(getRuntimeContext())));
+            function = minMaxFunction;
         } else if (meta.aggType == "MIN") {
-            function = new MinMaxFunction(meta.aggIndex, meta.aggDataType, -1, -1, MIN_FUNC, meta.filterIndex);
+            auto* minMaxFunction = new MinMaxFunction(
+                meta.aggIndex, meta.aggDataType, -1, -1, MIN_FUNC, meta.filterIndex, meta.aggFuncIndex);
+            minMaxFunction->open(
+                new PerKeyStateDataViewStore(dynamic_cast<StreamingRuntimeContext<RowData*>*>(getRuntimeContext())));
+            function = minMaxFunction;
         } else if (meta.aggType == "SUM") {
             function = new SumFunction(meta.aggIndex, meta.aggDataType, -1, -1, meta.filterIndex);
         } else {
@@ -670,15 +700,20 @@ RowData* RowTimeRangeBoundedPrecedingFunction::materialiseRow(omnistream::Vector
             }
             case DataTypeId::OMNI_CHAR:
             case DataTypeId::OMNI_VARCHAR: {
-                auto str = reinterpret_cast<
+                std::string_view str = reinterpret_cast<
                     omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>*>(
                     batch->Get(i))
                               ->GetValue(rowId);
-                auto u32Str = std::make_unique<std::u32string>(str.begin(), str.end());
-                // setString copies the bytes into the row's own segments and
-                // takes no ownership of the wrapper, so it must be a plain
-                // stack object (a bare `new` here would leak: nobody frees it).
-                BinaryStringData strData(u32Str.get());
+                // 2026-12-28 SIT over007 coredump fix: the old code wrapped a
+                // unique_ptr-owned std::u32string in a stack BinaryStringData,
+                // but ~LazyBinaryFormat deletes `object` -- the unique_ptr
+                // then freed the same string again (double free -> SIGSEGV in
+                // free(), taking down the whole taskexecutor). The
+                // string_view overload instead wraps the batch's own UTF-8
+                // bytes non-owning: no double free and no extra allocation;
+                // it also stops the u32string path from re-encoding every
+                // UTF-8 byte as its own code point (non-ASCII was mangled).
+                BinaryStringData strData(str);
                 row->setString(i, &strData);
                 break;
             }
