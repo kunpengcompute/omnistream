@@ -81,6 +81,11 @@ public:
 
     void open() override;
 
+    void close() override
+    {
+        AbstractStreamOperator<K>::close();
+    }
+
     void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override
     {
         // Wires the keyed state backend exactly like the KeyedProcessOperator
