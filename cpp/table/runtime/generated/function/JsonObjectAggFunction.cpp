@@ -10,13 +10,43 @@
  */
 #include "JsonObjectAggFunction.h"
 #include <algorithm>
+#include <limits>
+#include <memory>
 #include <optional>
 #include <vector>
 #include "JsonAggUtil.h"
 #include "runtime/dataview/PerKeyStateDataViewStore.h"
-#include "core/typeutils/StringSerializer.h"
+#include "table/typeutils/StringDataSerializer.h"
 
 namespace {
+// The MapView owns std::string keys and values. Keep the table STRING wire format
+// (byte length and UTF-8 bytes) without casting them to BinaryStringData or std::u32string.
+class JsonMapStringSerializer final : public StringDataSerializer {
+public:
+    void serialize(void* record, DataOutputSerializer& target) override
+    {
+        auto& bytes = *static_cast<std::string*>(record);
+        if (bytes.size() > std::numeric_limits<int>::max()) {
+            throw std::length_error("JSON_OBJECTAGG state string is too long");
+        }
+        const int length = static_cast<int>(bytes.size());
+        target.writeInt(length);
+        target.write(reinterpret_cast<uint8_t*>(bytes.data()), length, 0, length);
+    }
+
+    void* deserialize(DataInputView& source) override
+    {
+        const int length = source.readInt();
+        if (length == 0) {
+            return new std::string();
+        }
+        source.validateLength(length, std::numeric_limits<int>::max());
+        auto bytes = std::make_unique<std::string>(length, '\0');
+        source.readFully(reinterpret_cast<uint8_t*>(bytes->data()), length, 0, length);
+        return bytes.release();
+    }
+};
+
 // getValue output buffer kept alive across the setStringView call.
 thread_local std::string g_jsonObjectAggOutput;
 } // namespace
@@ -38,8 +68,8 @@ void JsonObjectAggFunction::open(StateDataViewStore* store)
         perKeyViewStore->getStateMapView<VoidNamespace, std::string, std::string>(
             "json_object_agg_" + std::to_string(aggFuncIndex),
             false,
-            new StringSerializer(),
-            new StringSerializer()));
+            new JsonMapStringSerializer(),
+            new JsonMapStringSerializer()));
 }
 
 void JsonObjectAggFunction::putPair(const std::string& key, bool valueIsNullInput, const std::string& valueJson)
@@ -151,6 +181,7 @@ void JsonObjectAggFunction::resetAccumulators()
             mapView->remove(std::optional<std::string>{key});
         }
     }
+    mapView->clearEntriesCache();
 }
 
 void JsonObjectAggFunction::getAccumulators(BinaryRowData* accumulators)
@@ -177,6 +208,9 @@ void JsonObjectAggFunction::getValue(BinaryRowData* aggValue)
                 kv.emplace_back(entry.first, entry.second);
             }
         }
+        // RocksDB caches even empty reads under a borrowed group key. Drop the
+        // snapshot before the next write and before GroupAgg releases that key.
+        mapView->clearEntriesCache();
     }
     // Deterministic output: emit keys in ascending order (matches documented examples).
     std::sort(kv.begin(), kv.end(), [](const auto& a, const auto& b) { return a.first < b.first; });

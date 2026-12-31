@@ -17,6 +17,7 @@
 #include <type_traits>
 #include <tuple>
 #include <functional>
+#include <memory>
 #include "core/typeutils/TypeSerializer.h"
 #include "../internal/InternalKvState.h"
 #include "../InternalKeyContext.h"
@@ -721,8 +722,8 @@ public:
                         entryKey = (UK)resPtr;
                     }
                 } else {
-                    entryKey = *(UK*)resPtr;
-                    delete resPtr;
+                    std::unique_ptr<UK> decodedKey(static_cast<UK*>(resPtr));
+                    entryKey = std::move(*decodedKey);
                 }
             }
 
@@ -745,8 +746,8 @@ public:
                     if constexpr (std::is_pointer_v<UV>) {
                         entryValue = (UV)resPtr;
                     } else {
-                        entryValue = *(UV*)resPtr;
-                        delete resPtr;
+                        std::unique_ptr<UV> decodedValue(static_cast<UV*>(resPtr));
+                        entryValue = std::move(*decodedValue);
                     }
                 }
             }
