@@ -219,6 +219,7 @@ void WindowTableFunctionOperator::close()
     if (collector_ != nullptr) {
         collector_->close();
     }
+    AbstractStreamOperator<long>::close();
 }
 
 void WindowTableFunctionOperator::processBatch(StreamRecord* input)
