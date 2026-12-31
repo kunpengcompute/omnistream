@@ -31,6 +31,12 @@ public:
     ~TimeStampInserterSinkOperator() override {};
 
     void open() override;
+
+    void close() override
+    {
+        AbstractUdfStreamOperator<SinkFunction<StreamRecord*>, int>::close();
+    }
+
     const char* getName() override;
     void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override
     {

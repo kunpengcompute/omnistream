@@ -35,11 +35,11 @@ public:
         return collector;
     }
 
-    void close();
+    void close() override;
 
 private:
     bool isLeftOuterJoin;
-    GeneratedCsvLookupFunction<int64_t>* fetcher;
+    GeneratedCsvLookupFunction<int64_t>* fetcher = nullptr;
     TableFunctionCollector* collector;
     Collector* innerCollector; // The actual collector inside TableFunctionCollector.
 

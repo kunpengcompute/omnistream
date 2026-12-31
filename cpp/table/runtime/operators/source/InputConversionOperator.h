@@ -34,6 +34,11 @@ public:
     {
     }
 
+    void close() override
+    {
+        TableStreamOperator<RowData*>::close();
+    }
+
     void ProcessWatermark(Watermark* mark) override
     {
         if (propagateWatermark || mark->getTimestamp() == INT64_MAX) {

@@ -87,6 +87,12 @@ public:
     void setup();
     void initializeState(StreamTaskStateInitializerImpl* initializer, TypeSerializer* keySerializer) override;
     void open() override;
+
+    void close() override
+    {
+        AbstractStreamOperator<void*>::close();
+    }
+
     void processElement(StreamRecord* element) override;
     void processBatch(StreamRecord* element) override;
     void ProcessWatermark(Watermark* mark) override;
