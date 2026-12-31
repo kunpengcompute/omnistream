@@ -99,9 +99,15 @@ void WatermarkAssignerOperator::processBatchSimple(StreamRecord* element)
     }
 }
 
-void WatermarkAssignerOperator::setSplitWaterMark(bool doSplitWaterMark)
+void WatermarkAssignerOperator::setSplitWaterMark(bool doSplitWaterMark, int64_t watermarkInterval)
 {
     this->splitWaterMark = doSplitWaterMark;
+    if (doSplitWaterMark) {
+        // Flink's SQL assigner starts at watermark zero and uses the job's interval.
+        // Starting at -outOfOrderTime_ prematurely flushes negative/zero row times.
+        lastWatermark_ = 0;
+        emissionInterval_ = watermarkInterval;
+    }
 }
 
 void WatermarkAssignerOperator::processElement(StreamRecord* element)
