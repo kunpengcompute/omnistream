@@ -12,6 +12,7 @@
  * GroupAggFunction::processBatch (exercises open(store) + accumulate(VectorBatch) + getValue).
  */
 #include "table/runtime/operators/aggregate/GroupAggFunction.h"
+#include <filesystem>
 #include <nlohmann/json.hpp>
 #include <gtest/gtest.h>
 #include "streaming/runtime/streamrecord/StreamRecord.h"
@@ -20,6 +21,7 @@
 #include "table/data/binary/BinaryRowData.h"
 #include "table/typeutils/RowDataSerializer.h"
 #include "runtime/taskmanager/OmniRuntimeEnvironment.h"
+#include "runtime/state/EmbeddedRocksDBStateBackend.h"
 #include "core/api/common/TaskInfoImpl.h"
 #include "core/operators/OutputTest.h"
 
@@ -28,8 +30,8 @@ using namespace omnistream::datastream;
 
 namespace {
 
-// Build a keyed operator for the given description and wire up a HashMap (heap) keyed state backend.
-KeyedProcessOperator<RowData*, RowData*, RowData*>* buildKeyedOp(const std::string& description, BatchOutputTest* output)
+KeyedProcessOperator<RowData*, RowData*, RowData*>* buildKeyedOp(
+    const std::string& description, BatchOutputTest* output, bool rocksDb = false)
 {
     nlohmann::json parsedJson = nlohmann::json::parse(description);
     omnistream::OperatorConfig opConfig(
@@ -45,7 +47,7 @@ KeyedProcessOperator<RowData*, RowData*, RowData*>* buildKeyedOp(const std::stri
 
     auto env2 = new omnistream::RuntimeEnvironmentV2();
     auto taskInfo = new TaskInformationPOD();
-    taskInfo->setStateBackend("HashMapStateBackend");
+    taskInfo->setStateBackend(rocksDb ? "EmbeddedRocksDBStateBackend" : "HashMapStateBackend");
     {
         auto configPOD = taskInfo->getStreamConfigPOD();
         auto operatorDesc = configPOD.getOperatorDescription();
@@ -53,12 +55,24 @@ KeyedProcessOperator<RowData*, RowData*, RowData*>* buildKeyedOp(const std::stri
         configPOD.setOperatorDescription(operatorDesc);
         taskInfo->setStreamConfigPOD(configPOD);
     }
-    env2->SetTaskStateManager(std::make_shared<omnistream::TaskStateManager>());
+    if (rocksDb) {
+        taskInfo->setRocksdbStorePaths({std::filesystem::temp_directory_path().string()});
+        auto jobId = omnistream::JobIDPOD(1, 2);
+        auto attempt = omnistream::ExecutionAttemptIDPOD::randomId();
+        auto* store = new TaskLocalStateStore(jobId, omnistream::JobVertexID(3, 4), 0, nullptr);
+        env2->SetTaskStateManager(std::make_shared<omnistream::TaskStateManager>(
+            jobId, attempt, store, new omnistream::NoOpCheckpoingResponder()));
+        env2->setRocksDBSharedResources(
+            RocksDBMemoryControllerUtils::allocateRocksDBSharedResources(32 * 1024 * 1024, 0.5, 0.1, false));
+    } else {
+        env2->SetTaskStateManager(std::make_shared<omnistream::TaskStateManager>());
+    }
     env2->setTaskConfiguration(*taskInfo);
-    auto* initializer = new StreamTaskStateInitializerImpl(env2);
+    auto* initializer = rocksDb
+        ? new StreamTaskStateInitializerImpl(new EmbeddedRocksDBStateBackend(*taskInfo), env2)
+        : new StreamTaskStateInitializerImpl(env2);
     auto* typeInfo = new std::vector<omnistream::RowField>(
-        {omnistream::RowField("col0", BasicLogicalType::BIGINT),
-         omnistream::RowField("col1", BasicLogicalType::BIGINT)});
+        {omnistream::RowField("col0", BasicLogicalType::BIGINT)});
     TypeSerializer* ser = new RowDataSerializer(new omnistream::RowType(false, *typeInfo));
     keyedOp->initializeState(initializer, ser);
     keyedOp->open();
@@ -74,16 +88,13 @@ std::string readVarchar(omnistream::VectorBatch* batch, int col, int row)
     return std::string(value);
 }
 
-} // namespace
-
-// JSON_OBJECTAGG: single group, three key/value pairs, VARCHAR values -> sorted JSON object.
-TEST(JsonAggFunctionTest, ObjectAggSingleGroupVarcharValues)
+std::string objectAggDescription()
 {
     // accTypes carries the RAW MapView accumulator (mirrors the real Flink plan). GroupAggFunction
     // filters RAW entries out, so accumulatorArity == 0 and the JSON handler occupies no acc slot.
     // The value column (col2) already holds the JSON_STRING output (quoted for strings), matching the
     // planner's WrapJsonAggFunctionArgumentsRule; the handler stores it verbatim.
-    std::string description = R"DELIM({"input_channels":[0],
+    return R"DELIM({"input_channels":[0],
         "operators":[{"description":{
             "aggInfoList":{"accTypes":["*org.apache.flink.table.runtime.functions.aggregate.JsonObjectAggFunction$Accumulator<`map` RAW('org.apache.flink.table.api.dataview.MapView', '...')>*"],"aggValueTypes":["VARCHAR(2147483647)"],
                 "aggregateCalls":[{"aggregationFunction":"JsonObjectAggFunction","argIndexes":[1,2],"consumeRetraction":"false","filterArg":-1,"name":"JSON_OBJECTAGG_NULL_ON_NULL($1, $2)"}],
@@ -96,8 +107,36 @@ TEST(JsonAggFunctionTest, ObjectAggSingleGroupVarcharValues)
             "name":"GroupAggregate[3]"}],
         "partition":{"channelNumber":1,"partitionName":"forward"}})DELIM";
 
+}
+
+} // namespace
+
+TEST(JsonAggFunctionTest, ObjectAggRocksDbReadsFreshEntriesAcrossBatches)
+{
+    BatchOutputTest output;
+    auto* keyedOp = buildKeyedOp(objectAggDescription(), &output, true);
+    using Strings = omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>;
+    auto append = [&](int64_t group, std::string_view key, std::string_view value) {
+        auto* batch = omnistream::VectorBatch::CreateVectorBatch(1, {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR});
+        batch->setRowKind(0, RowKind::INSERT);
+        batch->SetValueAt<int64_t>(0, 0, group);
+        static_cast<Strings*>(batch->Get(1))->SetValue(0, key);
+        static_cast<Strings*>(batch->Get(2))->SetValue(0, value);
+        keyedOp->processBatch(new StreamRecord(batch));
+        auto* result = output.getVectorBatch();
+        return readVarchar(result, 1, result->GetRowCount() - 1);
+    };
+    EXPECT_EQ(append(1, "-998668", "-998668"), R"({"-998668":-998668})");
+    EXPECT_EQ(append(2, "", "null"), R"({"":null})");
+    EXPECT_EQ(append(1, "键", R"("中文字符串超过短字符串长度")"),
+              R"({"-998668":-998668,"键":"中文字符串超过短字符串长度"})");
+}
+
+// JSON_OBJECTAGG: single group, three key/value pairs, VARCHAR values -> sorted JSON object.
+TEST(JsonAggFunctionTest, ObjectAggSingleGroupVarcharValues)
+{
     BatchOutputTest* output = new BatchOutputTest();
-    auto* keyedOp = buildKeyedOp(description, output);
+    auto* keyedOp = buildKeyedOp(objectAggDescription(), output);
 
     // Build input batch: col0 = group key (BIGINT), col1 = json key (VARCHAR), col2 = JSON_STRING(value)
     // i.e. the already-serialized value fragment (strings are quoted: "z"/"x"/"y").

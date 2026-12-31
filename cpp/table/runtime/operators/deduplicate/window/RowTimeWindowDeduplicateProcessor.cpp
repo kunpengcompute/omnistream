@@ -26,6 +26,22 @@
 
 namespace {
 
+// VectorBatch stores CHAR as string bytes, DATE as epoch days and TIME as milliseconds.
+// Keep logical IDs for schema checks, especially the BIGINT-only grouping constraint.
+int payloadVectorType(int logicalType)
+{
+    switch (logicalType) {
+        case OMNI_CHAR:
+            return OMNI_VARCHAR;
+        case OMNI_DATE32:
+            return OMNI_INT;
+        case OMNI_TIME_WITHOUT_TIME_ZONE:
+            return OMNI_LONG;
+        default:
+            return logicalType;
+    }
+}
+
 int readFieldIndex(const nlohmann::json& value, size_t arity)
 {
     if ((!value.is_number_integer() && !value.is_number_unsigned()) ||
@@ -69,13 +85,16 @@ RowTimeWindowDeduplicateProcessor::RowTimeWindowDeduplicateProcessor(
             normalized.resize(normalized.size() - suffix.size());
         }
         if (normalized != "BIGINT" && normalized != "INTEGER" && normalized != "VARCHAR" &&
-            normalized != "STRING" && normalized != "TIMESTAMP_WITHOUT_TIME_ZONE(3)" &&
-            !std::regex_match(normalized, std::regex("VARCHAR\\([1-9][0-9]*\\)"))) {
+            normalized != "STRING" && normalized != "CHAR" && normalized != "BOOLEAN" && normalized != "DATE" &&
+            normalized != "TIME_WITHOUT_TIME_ZONE(0)" && normalized != "TIME(0)" &&
+            normalized != "TIMESTAMP_WITHOUT_TIME_ZONE(3)" &&
+            !std::regex_match(normalized, std::regex("(?:VAR)?CHAR\\([1-9][0-9]*\\)"))) {
             throw std::invalid_argument("WindowDeduplicate unsupported logical type: " + type);
         }
         const int id = LogicalType::flinkTypeToOmniTypeId(type);
-        if (id != OMNI_LONG && id != OMNI_INT && id != OMNI_VARCHAR && id != OMNI_TIMESTAMP &&
-            id != OMNI_TIMESTAMP_WITHOUT_TIME_ZONE) {
+        const int physical = payloadVectorType(id);
+        if (physical != OMNI_LONG && physical != OMNI_INT && physical != OMNI_VARCHAR && physical != OMNI_BOOLEAN &&
+            physical != OMNI_TIMESTAMP && physical != OMNI_TIMESTAMP_WITHOUT_TIME_ZONE) {
             throw std::invalid_argument("WindowDeduplicate unsupported field type: " + type);
         }
         this->typeIds.push_back(id == OMNI_TIMESTAMP_WITHOUT_TIME_ZONE ? OMNI_TIMESTAMP : id);
@@ -121,7 +140,10 @@ std::unique_ptr<BinaryRowData> RowTimeWindowDeduplicateProcessor::copyRow(
             writer.setNullAt(col);
             continue;
         }
-        switch (this->typeIds[col]) {
+        switch (payloadVectorType(this->typeIds[col])) {
+            case OMNI_BOOLEAN:
+                result->setBool(col, omniruntime::vec::VectorHelper::GetFlatValue<OMNI_BOOLEAN>(vector, row));
+                break;
             case OMNI_INT:
                 writer.writeInt(col, omniruntime::vec::VectorHelper::GetFlatValue<OMNI_INT>(vector, row));
                 break;
@@ -200,7 +222,7 @@ bool RowTimeWindowDeduplicateProcessor::processBatch(omnistream::VectorBatch* ba
         const bool timestamp = expected == OMNI_TIMESTAMP &&
                                (actual == OMNI_LONG || actual == OMNI_TIMESTAMP ||
                                 actual == OMNI_TIMESTAMP_WITHOUT_TIME_ZONE);
-        if (actual != expected && !timestamp) {
+        if (actual != expected && actual != payloadVectorType(expected) && !timestamp) {
             throw std::invalid_argument("WindowDeduplicate vector type does not match its input schema");
         }
     }
@@ -278,7 +300,7 @@ void RowTimeWindowDeduplicateProcessor::fireWindow(int64_t windowEnd)
     }
     auto batch = std::unique_ptr<omnistream::VectorBatch>(omnistream::VectorBatch::CreateVectorBatch(1, outputTypes));
     for (size_t col = 0; col < this->typeIds.size(); ++col) {
-        int id = this->typeIds[col];
+        int id = payloadVectorType(this->typeIds[col]);
         rowDeserializerCenter.at(id)(batch->Get(col), 0, static_cast<BinaryRowData*>(row), col);
     }
     batch->setRowKind(0, RowKind::INSERT);

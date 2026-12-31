@@ -315,6 +315,42 @@ TEST(WindowDeduplicateProcessorTest, RejectsUnsupportedConfiguration)
     EXPECT_THROW(Processor(invalid, &output), std::invalid_argument);
 }
 
+TEST(WindowDeduplicateProcessorTest, PreservesCharBooleanDateAndTimePayloads)
+{
+    auto description = config();
+    description["inputTypes"] = {"BIGINT", "CHAR(12)", "TIMESTAMP_WITHOUT_TIME_ZONE(3)",
+                                 "TIMESTAMP_WITHOUT_TIME_ZONE(3)", "BOOLEAN", "DATE", "TIME_WITHOUT_TIME_ZONE(0)"};
+    description["outputTypes"] = description["inputTypes"];
+    Harness h(description);
+    auto input = std::unique_ptr<omnistream::VectorBatch>(omnistream::VectorBatch::CreateVectorBatch(
+        2, {OMNI_LONG, OMNI_CHAR, OMNI_TIMESTAMP, OMNI_TIMESTAMP, OMNI_BOOLEAN, OMNI_DATE32,
+            OMNI_TIME_WITHOUT_TIME_ZONE}));
+    for (int row = 0; row < 2; ++row) {
+        input->setRowKind(row, RowKind::INSERT);
+        input->SetValueAt<int64_t>(0, row, 1);
+        input->SetValueAt<int64_t>(2, row, row * 1000 + 100);
+        input->SetValueAt<int64_t>(3, row, (row + 1) * 1000);
+    }
+    static_cast<Strings*>(input->Get(1))->SetValue(0, "payload     ");
+    input->SetValueAt<bool>(4, 0, true);
+    input->SetValueAt<int32_t>(5, 0, -1);
+    input->SetValueAt<int64_t>(6, 0, 86399000);
+    for (int col : {1, 4, 5, 6}) {
+        input->Get(col)->SetNull(1);
+    }
+    h.processor.processBatch(input.get());
+    input.reset();
+    h.watermark(1999);
+    ASSERT_EQ(h.output.rows.size(), 2);
+    EXPECT_EQ(h.payload(0), "payload     ");
+    EXPECT_TRUE(h.output.rows[0]->GetValueAt<bool>(4, 0));
+    EXPECT_EQ(h.output.rows[0]->GetValueAt<int32_t>(5, 0), -1);
+    EXPECT_EQ(h.output.rows[0]->GetValueAt<int64_t>(6, 0), 86399000);
+    for (int col : {1, 4, 5, 6}) {
+        EXPECT_TRUE(h.output.rows[1]->Get(col)->IsNull(0));
+    }
+}
+
 TEST(WindowDeduplicateProcessorTest, HandlesEmptyBatchesAndFinalWatermark)
 {
     auto description = config();
